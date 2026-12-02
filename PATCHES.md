@@ -17,9 +17,10 @@ Removes AppLovin native feed ads, banner ads, and image/album-viewer ads, so no 
 While *Block ads* is on, it also tidies rif's own ad settings:
 
 - Hides *Ads & pro features* and *Hide ads (reddit premium)* in General settings, and *Revoke data consent for ads* in Security & privacy (also from settings search). *Ads & pro features* is rif's whole pro switch (tablet layout, moderator features, themes, history sync), so it is kept on.
-- Drops "Requires ads enabled" from the summaries of rif's pro settings, which would point at a hidden switch.
 - Removes the empty strip a bottom-ad theme leaves at the bottom of the screen.
 - Switching *Block ads* on turns the pro switch back on at once. Switching it off later only brings rif's ads back: the pro switch stays on, and rif's ad rows show again.
+
+The patch also drops "Requires ads enabled" from the summaries of rif's pro settings, which would point at a hidden switch.
 
 Setting: *Block ads*.
 
@@ -30,7 +31,7 @@ Shows images, GIFs, videos and tables in comments and text posts inline.
 **Tables**
 
 - A markdown table is drawn in place of rif's "[View formatted table]" link and its plain-text cells: thin borders, bold header row, left/center/right alignment, links in cells (tap one to open it like any link). Columns share the comment's width and long text wraps. Tap the table anywhere else to open rif's zoomable popup.
-- Images, videos and tables are switched on and off independently. Setting: *Inline tables*. (Earlier versions needed Inline images for videos: on the first start after updating, Inline images off also switches Inline videos off, once.) With images off, an imgur album is only fetched, and shows a placeholder, if Inline videos is on.
+- Works with Inline images off. Setting: *Inline tables*.
 
 **Images**
 
@@ -48,7 +49,7 @@ Shows images, GIFs, videos and tables in comments and text posts inline.
 - Tap a video for controls like rif's own player's, built from rif's own icons and colors: back to start, play/pause, repeat (on by default), sound, seek, and full screen. Full screen opens rif's player at the same position, repeat and sound settings.
 - The video is drawn by a `TextureView` laid over the space the text reserves for it, in the frame rif wraps comment and post bodies in. Players are released while scrolled away or while rif is hidden (e.g. the phone is locked), and restored where they were.
 
-Settings, in order: *Inline images*, *Hide bare image links*, *Inline album navigation* (off: no arrows, tapping an album opens it; needs Inline images), *Inline videos*, *Autoplay inline videos*, *Hide bare video links*, *Video progress bar*, *Scale inline media to fit*, *Limit inline media width* and *Limit inline media height* (off by default), each with a *Max width (% of screen)* / *Max height (% of screen)* slider, *Inline tables*, *Long press media to select comment* with a *Long press delay* slider. Images, videos and tables are independent: with images off, video links still play inline and image links stay plain. The size settings are greyed out unless images or videos is on, and long press unless images, videos or tables is on (updated live, by `RevancedSettingsFragment`).
+Settings, in order: *Inline images*, *Hide bare image links*, *Inline album navigation* (off: no arrows, tapping an album opens it; needs Inline images), *Inline videos*, *Autoplay inline videos*, *Hide bare video links*, *Video progress bar*, *Scale inline media to fit*, *Limit inline media width* and *Limit inline media height* (off by default), each with a *Max width (% of screen)* / *Max height (% of screen)* slider, *Inline tables*, *Long press media to select comment* with a *Long press delay (ms)* slider. Images, videos and tables are independent: with images off, video links still play inline and image links stay plain, and an imgur album is only fetched (showing a placeholder) if Inline videos is on. Earlier versions needed Inline images for videos: on the first start after updating, Inline images off also switches Inline videos off, once. The size settings are greyed out unless images or videos is on, and long press unless images, videos or tables is on (updated live, by `RevancedSettingsFragment`).
 
 How it works: images are fetched and embedded on rif's background thread, when it renders a comment or post body (before it's shown). A hook after each body `setText` then starts GIFs and adds video overlays on the main thread.
 

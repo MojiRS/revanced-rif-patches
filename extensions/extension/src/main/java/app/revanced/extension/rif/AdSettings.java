@@ -15,7 +15,7 @@ import r4.c;
 /**
  * Free only (Disable ads). rif's own ad switches ("Ads & pro features" ADS_ENABLED, "Hide ads
  * (reddit premium)" GOLD_BLOCK_ADS) mean nothing while our Block ads is on, and ADS_ENABLED is
- * also rif's whole pro flag, so while Block ads is on we hide both rows and keep it true.
+ * also rif's whole pro flag, so while Block ads is on we hide its rows (and Revoke data consent) and keep it true.
  * Everything here does nothing when Block ads is off.
  *
  * Names are free's (R8-renamed androidx members via stubs): findPreference {@code b0}, setVisible
@@ -102,7 +102,7 @@ public final class AdSettings {
     }
 
     /**
-     * Settings search: drops the two ad rows from the results (the search reads each screen's XML,
+     * Settings search: drops the three hidden ad rows from the results (the search reads each screen's XML,
      * so rows hidden at runtime would still be listed). {@code results} is the list of r4.c.
      */
     public static void filterSearch(List<?> results) {
