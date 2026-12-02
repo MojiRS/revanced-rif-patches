@@ -20,12 +20,12 @@ The Morphe port of these patches can be found [here](https://github.com/MojiRS/m
 | **Repair broken gallery images**  | Shows the images of galleries that fail to load because Reddit marks some of their images as failed.                                           |
 | **Keep reply box above keyboard** | Keeps the reply box unobscured above the keyboard.                                                                                             |
 | **Fix broken markdown links**     | Shows links like `[name](u/name)` as links instead of raw text.                                                                                |
-| **Hide blocked mod comments**     | Adds a setting to hide mod comments from blocked users. Off by default.                                                                        |
+| **Hide blocked mod comments**     | Adds a setting to hide mod comments from blocked users (off by default).                                                                       |
 | **Reddit image hosting**          | Allows uploading media in posts and comments directly to Reddit for hosting. Replaces rif's broken imgur hosting.                              |
 | **Fix history import**            | Makes "Import settings" restore the history from backups made with "Export settings and history".                                              |
 | **Post to profile**               | Adds ways to post to your profile: a My Profile button on the submit page and Submit in your profile's menu.                                   |
 | **Explain Reddit blocks**         | Shows "Reddit is temporarily blocking requests" instead of "Error: forbidden" when Reddit blocks a feed.                                       |
-| **Fix random subreddit**          | Makes Random and r/randnsfw open random subreddits again, sourced from redditrand.com.                                                         |
+| **Fix random subreddit**          | Makes r/random and r/randnsfw open random subreddits again, sourced from redditrand.com.                                                       |
 | **Explain processing videos**     | Says when a Reddit video is still processing instead of showing an error.                                                                      |
 
 For details on how each patch works and its settings, see [PATCHES.md](PATCHES.md).
@@ -89,13 +89,11 @@ Reddit sometimes blocks NSFW content on 3rd party apps unless you're the mod of 
 
 ## Building from source
 
-Requires JDK 17 and a GitHub token with `read:packages` scope (ReVanced publishes its Gradle plugin and patcher to GitHub Packages). Put credentials in `~/.gradle/gradle.properties`:
+Requires JDK 17, the Android SDK and a GitHub token with `read:packages` scope (ReVanced publishes its Gradle plugin and patcher to GitHub Packages). Put credentials in `~/.gradle/gradle.properties`:
 
 ```properties
 gpr.user=<github-username>
 gpr.key=<token>
-githubPackagesUsername=<github-username>
-githubPackagesPassword=<token>
 ```
 
 Then:
@@ -105,15 +103,7 @@ Then:
 # output: patches/build/libs/patches-<version>.rvp
 ```
 
-> **`buildAndroid` is required.** Plain `./gradlew build` produces a JVM-only bundle (`.class` files) that the desktop CLI can load but **ReVanced Manager (Android) cannot** — it loads patches from a `classes.dex` inside the bundle and otherwise fails with `EmptyMultiDexContainerException`. The `buildAndroid` task D8-dexes the patches and injects `classes.dex` into the `.rvp` in place.
-
-Notes:
-- rif is R8-obfuscated, and the free and golden platinum builds are obfuscated **independently** (same code, different member and package names). Per-build names live in `RIF_BUILDS` (`patches/src/main/kotlin/app/revanced/patches/rif/shared/Rif.kt`).
-- The extension compiles against a compile-only stub of one rif class, `extensions/extension/libs/rif-stubs.jar`. Its source and rebuild command are in `extensions/extension/stubs/`.
-
-After publishing a release, run `python scripts/update_bundle_json.py` and commit the updated `bundles/*.json` (the Manager links above point at them).
-
-Pinned versions: ReVanced Patcher `22.0.0`, `app.revanced.patches` Gradle plugin `1.0.0-dev.11`, Gradle `9.1.0`.
+Use `buildAndroid`, not `build`: ReVanced Manager can't load the bundle plain `build` makes.
 
 ## License
 

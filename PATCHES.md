@@ -14,6 +14,14 @@ Removes AppLovin native feed ads, banner ads, and image/album-viewer ads, so no 
 - No-ops the native-ad, banner and album-viewer ad loaders.
 - Keeps the album viewer from wrapping its images in the ad-inserting adapter.
 
+While *Block ads* is on, it also tidies rif's own ad settings:
+
+- Hides *Ads & pro features* and *Hide ads (reddit premium)* in General settings, and *Revoke data consent for ads* in Security & privacy (also from settings search). *Ads & pro features* is rif's whole pro switch (tablet layout, moderator features, themes, history sync), so it is kept on.
+- Removes the empty strip a bottom-ad theme leaves at the bottom of the screen.
+- Switching *Block ads* on turns the pro switch back on at once. Switching it off later only brings rif's ads back: the pro switch stays on, and rif's ad rows show again.
+
+The patch also drops "Requires ads enabled" from the summaries of rif's pro settings, which would point at a hidden switch.
+
 Setting: *Block ads*.
 
 ## Inline comment images
@@ -23,24 +31,25 @@ Shows images, GIFs, videos and tables in comments and text posts inline.
 **Tables**
 
 - A markdown table is drawn in place of rif's "[View formatted table]" link and its plain-text cells: thin borders, bold header row, left/center/right alignment, links in cells (tap one to open it like any link). Columns share the comment's width and long text wraps. Tap the table anywhere else to open rif's zoomable popup.
-- Works with "Inline images" off. Setting: *Inline tables*.
+- Works with Inline images off. Setting: *Inline tables*.
 
 **Images**
 
 - Direct image links (i.redd.it, preview.redd.it, `.jpg` `.png` `.webp` `.gif` …), animated **GIFs and WebP**, **Giphy** (by id), and common hosts resolved through their `og:image` tag (imgur pages, reddit galleries, redgifs, gfycat, Tenor, imgflip).
-- Bare links, and Reddit-app `[gif]` markers, are replaced by the image. `[text](url)` links keep their text, with the image on the line below.
+- Bare links, and Reddit-app `[gif]` markers, are replaced by the image (setting *Hide bare image links*; off: the link text stays and the image goes on the line below). `[text](url)` links keep their text, with the image on the line below.
 - Multi-image **imgur albums** (listed through imgur's API with rif's client ID) show an "n/x" badge and ◀ ▶ buttons: tap the left or right third of the image to cycle through the album, or the middle to open it in rif's album viewer.
 - Images shrink to fit indented replies.
-- Long pressing an image selects its comment, like tapping the comment's text.
+- Long pressing an image, video or table selects its comment, like tapping the comment's text (only the kinds that are switched on).
 
 **Videos**
 
-- Comment videos (`reddit.com/link/…/video/…/player`), v.redd.it links, and imgur `.gifv`/`.mp4` play inline on their own line below the link, muted and looping (or tap-to-play).
+- Comment videos (`reddit.com/link/…/video/…/player`), v.redd.it links, and imgur `.gifv`/`.mp4` play inline, muted and looping (or tap-to-play). A bare video link is replaced by the video (setting *Hide bare video links*; off: the link text stays and the video goes on the line below); `[text](url)` links keep their text.
+- A thin progress line over the bottom edge of a video that has started shows how far it is, while its controls are hidden (setting *Video progress bar*).
 - Reddit videos are read from their DASH manifest: the largest rendition up to 480p plays inline, the smallest supplies the still frame, and the separate sound file plays alongside (kept in sync) once unmuted.
 - Tap a video for controls like rif's own player's, built from rif's own icons and colors: back to start, play/pause, repeat (on by default), sound, seek, and full screen. Full screen opens rif's player at the same position, repeat and sound settings.
 - The video is drawn by a `TextureView` laid over the space the text reserves for it, in the frame rif wraps comment and post bodies in. Players are released while scrolled away or while rif is hidden (e.g. the phone is locked), and restored where they were.
 
-Settings: *Inline images*, *Scale inline images to fit*, *Limit inline media width* and *Limit inline media height* (off by default), each with a *Max width (% of screen)* / *Max height (% of screen)* slider, *Inline album navigation* (off: no arrows, tapping an album opens it), *Inline videos*, *Autoplay inline videos*, *Inline tables*, *Long press image to select comment* with a *Long press delay* slider.
+Settings, in order: *Inline images*, *Hide bare image links*, *Inline album navigation* (off: no arrows, tapping an album opens it; needs Inline images), *Inline videos*, *Autoplay inline videos*, *Hide bare video links*, *Video progress bar*, *Scale inline media to fit*, *Limit inline media width* and *Limit inline media height* (off by default), each with a *Max width (% of screen)* / *Max height (% of screen)* slider, *Inline tables*, *Long press media to select comment* with a *Long press delay (ms)* slider. Images, videos and tables are independent: with images off, video links still play inline and image links stay plain, and an imgur album is only fetched (showing a placeholder) if Inline videos is on. Earlier versions needed Inline images for videos: on the first start after updating, Inline images off also switches Inline videos off, once. The size settings are greyed out unless images or videos is on, and long press unless images, videos or tables is on (updated live, by `RevancedSettingsFragment`).
 
 How it works: images are fetched and embedded on rif's background thread, when it renders a comment or post body (before it's shown). A hook after each body `setText` then starts GIFs and adds video overlays on the main thread.
 
@@ -186,11 +195,11 @@ How it works: rif's listing loader reads the body of a 403 as JSON, to learn the
 
 Makes rif's Random button (the sidebar's subreddit picker) open a random subreddit again. Reddit removed `/r/random` and `/r/randnsfw`, so rif showed "Banned subreddit". The patch asks the redditrand.com API (`api.redditrand.com`, an unofficial third-party service) for a random subreddit and opens that; rif then titles the feed and loads the subreddit as it did when Reddit still redirected.
 
-Each tap sends one plain request to redditrand (your IP address, like any web request; no Reddit token, account or cookies). If redditrand is down or its reply can't be read, nothing is replaced and rif shows its usual "Banned subreddit" error. There is no retry. Links to `/r/randnsfw` use redditrand's NSFW pick; there is no NSFW row in the picker.
+Each tap sends one plain request to redditrand (your IP address, like any web request; no Reddit token, account or cookies). If redditrand is down or its reply can't be read, nothing is replaced and rif shows its usual "Banned subreddit" error. There is no retry. Links to `/r/randnsfw` use redditrand's NSFW pick.
 
-No settings.
+Setting: **Show randnsfw in sidebar** (Settings → rif patches → Random subreddit; off by default) adds a `randnsfw` row to the subreddit picker, right below Random. It hides along with Random when you switch Random off in the picker's own settings. It opens a random NSFW subreddit the same way. The row doesn't follow rif's NSFW filtering setting (Content filters): with filtering on, the subreddit it opens may not load. A change shows the next time the picker refreshes.
 
-How it works: rif's request base class runs every Reddit request's background step on a worker thread and reads the request URI from one field. A hook at the top of that step lets the extension look at the URI; if it is a listing of `r/random` or `r/randnsfw` (any sort), it makes a blocking request to redditrand (10 s timeout), reads the name from `{"url":"/r/<name>/"}`, and rewrites the URI to `r/<name>` before rif builds its request. The field's `final` flag is removed so it can be replaced. rif's own random mode handles the rest, so refreshing Random picks another subreddit, as it used to.
+How it works: rif's request base class runs every Reddit request's background step on a worker thread and reads the request URI from one field. A hook at the top of that step lets the extension look at the URI; if it is a listing of `r/random` or `r/randnsfw` (any sort), it makes a blocking request to redditrand (10 s timeout), reads the name from `{"url":"/r/<name>/"}`, and rewrites the URI to `r/<name>` before rif builds its request. The field's `final` flag is removed so it can be replaced. rif's own random mode handles the rest, so refreshing Random picks another subreddit, as it used to. For the row, two hooks in the picker's adapter (found by their shape: the row-id list refill and the label setter): the first adds row id 5 to the list when the setting is on, the second gives id 5 the label `randnsfw`. rif opens `/r/<row text>` on a tap, so the request hook above does the rest.
 
 ## Explain processing videos
 
