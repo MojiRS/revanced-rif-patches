@@ -50,7 +50,7 @@ public final class RandomSubreddit {
      */
     public static Uri resolve(Uri uri) {
         try {
-            if (uri == null) return uri;
+            if (uri == null || patchedditHandlesRandom()) return uri;
             String host = uri.getHost();
             if (host == null || !host.toLowerCase(java.util.Locale.ROOT).endsWith("reddit.com")) return uri;
             String path = uri.getPath();
@@ -69,6 +69,16 @@ public final class RandomSubreddit {
             Log.w(TAG, "resolve failed", t);
             return uri;
         }
+    }
+
+    /**
+     * True when Patcheddit's own "Fix random subreddit" is patched into the same app: it resolves Random and
+     * r/randnsfw in its OkHttp interceptor, so {@link #resolve} leaves every URI alone and only the optional
+     * sidebar row stays ours. Decided when patching: the Morphe bundle rewrites this method to return true when
+     * Patcheddit's patch is applied with ours. Always false in the ReVanced bundle.
+     */
+    static boolean patchedditHandlesRandom() {
+        return false;
     }
 
     /** The picker adapter's row ids: 3 is rif's Random row. 5 is ours (randnsfw). */

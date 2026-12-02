@@ -11,7 +11,7 @@ package androidx.preference;
  * Only call the one of the running build (RevancedSettingsFragment knows which from the hook
  * rif called); the other is a different method there.
  *
- * C0 (setVisible) and y0 (setSummary) are free's names only (AdSettings, free-only code).
+ * C0 (setVisible) is free's name only (AdSettings, free-only code); y0 (setSummary) is unused.
  */
 public class Preference {
     public void m0(boolean enabled) {
