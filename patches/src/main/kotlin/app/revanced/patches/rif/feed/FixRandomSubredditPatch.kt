@@ -180,8 +180,7 @@ val fixRandomSubredditSettingsResourcePatch = resourcePatch(
 @Suppress("unused")
 val fixRandomSubredditPatch = bytecodePatch(
     name = "Fix random subreddit",
-    description = "Makes Random and r/randnsfw open random subreddits again, sourced from redditrand.com. " +
-        "Optional randnsfw row in the sidebar (off by default).",
+    description = "Makes r/random and r/randnsfw open random subreddits again, sourced from redditrand.com.",
 ) {
     compatibleWith(*RIF_COMPATIBILITY)
     dependsOn(fixRandomSubredditSettingsResourcePatch, revancedSettingsPatch)
