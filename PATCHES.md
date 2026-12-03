@@ -231,3 +231,12 @@ Only the short description is used, not the longer "About community" text of new
 No settings.
 
 How it works: rif's sidebar loader requests `/r/<name>/about.json` and parses it on a background thread; when `description_html` is null it shows its own message (an empty one shows nothing). rif doesn't read `public_description_html` (the short new Reddit description) from the same response. A hook at the start of the loader's response parser lets the extension read the body (up to 2 MB, normally a few KB); if `description_html` is null or empty and `public_description_html` is not empty, the extension copies the second into the first and hands rif the changed copy, so rif renders it with its own HTML renderer on every path (first load and re-render). Before that, it requests `/r/<name>/about/rules.json` from oauth.reddit.com with rif's login and user agent (at most 4 s, reused for 10 minutes) and appends the rules as HTML, escaped the same way as the description. Anything else, or any failure, hands rif the unchanged body (or the description without rules).
+
+
+## Video download date
+
+Gives a video you save from rif (the download action) the download time as its date, so gallery apps list it among your newest files. Without it, videos from some sites (Redgifs, for one) keep the date they were uploaded or encoded, so a gallery sorted by date taken files them under the old date, or far down the list. Videos from v.redd.it already got the download time from rif, and images are untouched: their dates (like a photo's) are left alone.
+
+No settings.
+
+How it works: rif saves every video except v.redd.it by copying the downloaded bytes unchanged into the gallery's storage, then asks Android to scan the file, which reads the date from the creation time inside the MP4. A hook between the copy and the scan sets that creation time (and the modification time next to it) to now: it finds the `mvhd` box inside the file's `moov` box (which may sit at the end) and overwrites a few bytes in place. The video itself is not re-encoded. A file that isn't an MP4-style video (an image, a GIF, WebM) is left as it is, and on any error the file stays exactly as rif saved it.
