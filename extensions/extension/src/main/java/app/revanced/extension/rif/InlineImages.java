@@ -1537,7 +1537,22 @@ public final class InlineImages {
 
         Bitmap scaled = Bitmap.createScaledBitmap(decoded, outW, outH, true);
         if (scaled != decoded) decoded.recycle();
-        return scaled;
+        return immutable(scaled);
+    }
+
+    /**
+     * [b] as an immutable bitmap (a copy if it was mutable; [b] is then recycled).
+     * createScaledBitmap returns a mutable bitmap, and HWUI uploads every mutable bitmap
+     * in a view's display list to the GPU on every frame, on screen or not (immutable
+     * ones only when drawn, and then cached). A post body is one TextView, so 98
+     * scaled images made each frame take ~350 ms (I-71).
+     */
+    static Bitmap immutable(Bitmap b) {
+        if (b == null || !b.isMutable()) return b;
+        Bitmap copy = b.copy(b.getConfig() != null ? b.getConfig() : Bitmap.Config.ARGB_8888, false);
+        if (copy == null) return b;
+        b.recycle();
+        return copy;
     }
 
     /**
