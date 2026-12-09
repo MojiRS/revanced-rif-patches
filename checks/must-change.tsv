@@ -1,0 +1,47 @@
+# Patches whose target method must differ from the official bundle alone. Columns: patch, build, rif method prefix
+# (class descriptor;.name( , exactly one match). A patch that applies but leaves its target unchanged did nothing.
+# Only patches in expected-patches.tsv for the bundle version are checked; an expected patch without a row only warns.
+# Obfuscated names differ per build (free vs Platinum).
+Disable ads	free	Lcom/andrewshu/android/reddit/ads/AdViewHelper;.isAdsEnabledAndUnblocked(
+Inline comment images	free	Lcom/andrewshu/android/reddit/things/objects/CommentThing;.e(
+Inline comment images	platinum	Lcom/andrewshu/android/reddit/things/objects/CommentThing;.d(
+Fix comment video links	free	Lj2/a$b;.h0(
+Fix comment video links	platinum	Lk2/a$b;.h0(
+Fix imgur albums	free	Lg2/c;.x(
+Fix imgur albums	platinum	Lh2/c;.x(
+Fix YouTube videos	free	Lqe/a$a;.<init>(
+Fix YouTube videos	platinum	Lrd/a$a;.<init>(
+YouTube player controls	free	Loe/r;.sendStateChange(
+YouTube player controls	platinum	Lpd/r;.sendStateChange(
+Fix share links	free	Ll3/g;.q(
+Fix share links	platinum	Lm3/g;.q(
+Repair broken gallery images	free	Lh2/c$a;.d0(
+Repair broken gallery images	platinum	Li2/c$a;.d0(
+Keep reply box above keyboard	free	Lt2/c;.F4(
+Keep reply box above keyboard	platinum	Lu2/c;.u4(
+Fix broken markdown links	free	Ln2/i0;.I(
+Fix broken markdown links	platinum	Lo2/i0;.I(
+Hide blocked mod comments	free	Ln2/r;.k0(
+Hide blocked mod comments	platinum	Lo2/r;.k0(
+Reddit image hosting	free	Lk3/b;.H(
+Reddit image hosting	platinum	Ll3/b;.H(
+Reddit image hosting	free	Ld/c;.d(
+Reddit image hosting	platinum	Ld/c;.d(
+Reddit image hosting	free	Lo5/h;.d(
+Reddit image hosting	platinum	Lp5/h;.d(
+Reddit image hosting	free	Lo5/h;.a(
+Reddit image hosting	platinum	Lp5/h;.a(
+Fix history import	free	Lcom/andrewshu/android/reddit/settings/export/c;.A(
+Fix history import	platinum	Lcom/andrewshu/android/reddit/settings/export/c;.A(
+Post to profile	free	Lcom/andrewshu/android/reddit/submit/m;.O2(
+Post to profile	platinum	Lcom/andrewshu/android/reddit/submit/m;.D2(
+Explain Reddit blocks	free	Lb5/y0;.P(
+Explain Reddit blocks	platinum	Lc5/y0;.P(
+Fix random subreddit	free	Lh3/c;.H(
+Fix random subreddit	platinum	Li3/c;.H(
+Explain processing videos	free	Lj2/e;.e0(
+Explain processing videos	platinum	Lk2/e;.e0(
+Subreddit description fallback	free	Ls4/o$a;.e0(
+Subreddit description fallback	platinum	Lt4/o$a;.e0(
+Video download date	free	Lcom/andrewshu/android/reddit/browser/download/DownloadService;.V(
+Video download date	platinum	Lcom/andrewshu/android/reddit/browser/download/DownloadService;.V(

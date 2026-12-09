@@ -1,0 +1,21 @@
+# Patches the bundle must apply. Columns: name, builds (free, platinum or free,platinum), since (first bundle version with the patch).
+# Names must match the patcher output exactly. The unnamed shared settings patch is not listed.
+Disable ads	free	1.0.0
+Inline comment images	free,platinum	1.0.0
+Fix comment video links	free,platinum	1.5.0
+Fix imgur albums	free,platinum	1.4.0
+Fix YouTube videos	free,platinum	1.7.0
+YouTube player controls	free,platinum	1.7.0
+Fix share links	free,platinum	1.7.0
+Repair broken gallery images	free,platinum	1.8.0
+Keep reply box above keyboard	free,platinum	1.8.0
+Fix broken markdown links	free,platinum	1.8.0
+Hide blocked mod comments	free,platinum	1.8.0
+Reddit image hosting	free,platinum	1.9.0
+Fix history import	free,platinum	1.9.0
+Post to profile	free,platinum	1.9.0
+Explain Reddit blocks	free,platinum	1.9.0
+Fix random subreddit	free,platinum	1.10.0
+Explain processing videos	free,platinum	1.10.0
+Subreddit description fallback	free,platinum	1.11.0
+Video download date	free,platinum	1.11.0
