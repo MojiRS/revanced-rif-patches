@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-09T04:43:54",
-  "description": "Test build, not a release. For stable builds use main/bundles/stable.json.\n\n- Inline tables: long words break at punctuation or mid-word with a hyphen, never leaving fewer than 3 letters, and wrap at most once.\n",
-  "download_url": "https://raw.githubusercontent.com/MojiRS/revanced-rif-patches/test-builds/patches-1.11.0-dev10.rvp",
+  "created_at": "2026-12-09T23:17:17",
+  "description": "Test build, not a release. For stable builds use main/bundles/stable.json.\n\n- Inline images: posts with many images scroll smoothly again (they were nearly unusable).\n",
+  "download_url": "https://raw.githubusercontent.com/MojiRS/revanced-rif-patches/test-builds/patches-1.11.0-dev11.rvp",
   "signature_download_url": "N/A",
-  "version": "v1.11.0-dev10"
+  "version": "v1.11.0-dev11"
 }
