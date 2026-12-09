@@ -493,16 +493,24 @@ public final class InlineTables {
             int bw = Math.max(1, Math.round(d));
             int padX = Math.round(5 * d);
             int padY = Math.round(3 * d);
+            int hyphen = (int) Math.ceil(Layout.getDesiredWidth(String.valueOf(TableModel.HYPHEN), tp));
             int[] natural = new int[columns];
-            int[] whole = new int[columns]; // longest whole word
+            int[] whole = new int[columns]; // longest piece of a word between its break points
             int[] once = new int[columns]; // longest word broken at most once
+            List<List<List<TableModel.WordPlan>>> plans = new ArrayList<>();
             for (List<CellData> row : rows) {
+                List<List<TableModel.WordPlan>> rowPlans = new ArrayList<>();
                 for (int c = 0; c < columns; c++) {
                     CharSequence t = row.get(c).text;
                     natural[c] = Math.max(natural[c], (int) Math.ceil(Layout.getDesiredWidth(t, 0, t.length(), tp)));
-                    whole[c] = Math.max(whole[c], wordWidth(t, tp, false));
-                    once[c] = Math.max(once[c], wordWidth(t, tp, true));
+                    List<TableModel.WordPlan> words = wordPlans(t, tp, hyphen);
+                    for (TableModel.WordPlan p : words) {
+                        whole[c] = Math.max(whole[c], p.whole);
+                        once[c] = Math.max(once[c], p.minimum);
+                    }
+                    rowPlans.add(words);
                 }
+                plans.add(rowPlans);
             }
             for (int c = 0; c < columns; c++) {
                 natural[c] += 2 * padX;
@@ -524,8 +532,8 @@ public final class InlineTables {
                     Layout.Alignment align = cell.align == TableModel.CENTER ? Layout.Alignment.ALIGN_CENTER
                             : cell.align == TableModel.RIGHT ? Layout.Alignment.ALIGN_OPPOSITE
                             : Layout.Alignment.ALIGN_NORMAL;
-                    layouts[r][c] = new StaticLayout(cell.text, tp, Math.max(1, widths[c] - 2 * padX),
-                            align, 1f, 0f, false);
+                    layouts[r][c] = layoutCell(cell.text, plans.get(r).get(c), tp,
+                            Math.max(1, widths[c] - 2 * padX), align);
                     h = Math.max(h, layouts[r][c].getHeight());
                 }
                 rowY[r + 1] = rowY[r] + bw + h + 2 * padY;
@@ -545,12 +553,13 @@ public final class InlineTables {
         }
 
         /**
-         * The widest word of [t]: whole, or with [once] its word minimum
-         * ({@link TableModel#wordMinimum}: broken at most once). Words split on whitespace only.
-         * Measured with [tp] over the cell's own spans, so bold and the like count.
+         * A plan for each word of [t] (split on whitespace only): its widths and where it breaks
+         * ({@link TableModel#planWord}). Measured with [tp] over the cell's own spans, so bold
+         * and the like count.
          */
-        private static int wordWidth(CharSequence t, TextPaint tp, boolean once) {
-            int widest = 0;
+        private static List<TableModel.WordPlan> wordPlans(CharSequence t, TextPaint tp, int hyphen) {
+            List<TableModel.WordPlan> out = new ArrayList<>();
+            TableModel.Measure measure = (a, b) -> (int) Math.ceil(Layout.getDesiredWidth(t, a, b, tp));
             int i = 0;
             int n = t.length();
             while (i < n) {
@@ -558,17 +567,60 @@ public final class InlineTables {
                 int from = i;
                 while (i < n && !Character.isWhitespace(t.charAt(i))) i++;
                 if (i == from) continue;
-                int whole = (int) Math.ceil(Layout.getDesiredWidth(t, from, i, tp));
-                int mid = once ? TableModel.splitPoint(t, from, i) : -1;
-                int word = whole;
-                if (mid >= 0) {
-                    word = TableModel.wordMinimum(Character.codePointCount(t, from, i), whole,
-                            (int) Math.ceil(Layout.getDesiredWidth(t, from, mid, tp)),
-                            (int) Math.ceil(Layout.getDesiredWidth(t, mid, i, tp)));
-                }
-                widest = Math.max(widest, word);
+                out.add(TableModel.planWord(t, from, i, measure, hyphen));
             }
-            return widest;
+            return out;
+        }
+
+        /**
+         * One cell laid out [w] px wide. The layout only breaks at spaces and the words' break
+         * points, so zero-width spaces go in (into a copy of the text that keeps its spans, so
+         * links still work) after the punctuation of words too wide for the column, and, where a
+         * word has to break with no punctuation to break at, a hyphen and a zero-width space at
+         * its split point. The hyphen is shown only if the layout does break there: it is
+         * tried, checked, and the check repeated, as adding it can move the break.
+         */
+        private static StaticLayout layoutCell(SpannableStringBuilder text, List<TableModel.WordPlan> words,
+                                               TextPaint tp, int w, Layout.Alignment align) {
+            List<int[]> at = new ArrayList<>(); // {offset, hyphen point index or -1}
+            int hyphenPoints = 0;
+            for (TableModel.WordPlan p : words) {
+                int h = TableModel.hyphenPoint(p, w);
+                for (int m : TableModel.markPoints(p, w)) {
+                    if (m != h) at.add(new int[]{m, -1});
+                }
+                if (h >= 0) at.add(new int[]{h, hyphenPoints++});
+            }
+            if (at.isEmpty()) return new StaticLayout(text, tp, w, align, 1f, 0f, false);
+            Collections.sort(at, (a, b) -> Integer.compare(a[0], b[0]));
+            boolean[] hyphen = new boolean[hyphenPoints];
+            StaticLayout layout = null;
+            for (int attempt = 0; attempt < 4; attempt++) {
+                SpannableStringBuilder s = new SpannableStringBuilder(text);
+                int[] after = new int[hyphenPoints]; // where a line starts if it breaks at that point
+                int shift = 0;
+                for (int[] a : at) {
+                    String ins = a[1] >= 0 && hyphen[a[1]]
+                            ? "" + TableModel.HYPHEN + TableModel.ZWSP : "" + TableModel.ZWSP;
+                    s.insert(a[0] + shift, ins);
+                    shift += ins.length();
+                    if (a[1] >= 0) after[a[1]] = a[0] + shift;
+                }
+                layout = new StaticLayout(s, tp, w, align, 1f, 0f, false);
+                boolean changed = false;
+                for (int i = 0; i < hyphenPoints; i++) {
+                    boolean broke = false;
+                    for (int line = 1; line < layout.getLineCount() && !broke; line++) {
+                        broke = layout.getLineStart(line) == after[i];
+                    }
+                    if (broke != hyphen[i]) {
+                        hyphen[i] = broke;
+                        changed = true;
+                    }
+                }
+                if (!changed) break;
+            }
+            return layout;
         }
     }
 
