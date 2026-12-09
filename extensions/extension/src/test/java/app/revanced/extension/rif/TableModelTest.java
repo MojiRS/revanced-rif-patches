@@ -383,15 +383,28 @@ public class TableModelTest {
 
     /** 5 to 11 px per char (uneven on purpose); additive, so a word is as wide as its pieces together. */
     private static TableModel.Measure perChar(final CharSequence t) {
-        return (a, b) -> {
-            int w = 0;
-            for (int i = a; i < b; i++) w += 5 + t.charAt(i) % 7; // 5..11 px, uneven on purpose
-            return w;
+        return perChar(t, 6);
+    }
+
+    /** As {@link #perChar(CharSequence)}, with a hyphen [hyphen] px wide (a bold one is wider than a plain one). */
+    private static TableModel.Measure perChar(final CharSequence t, final int hyphen) {
+        return new TableModel.Measure() {
+            @Override
+            public int width(int a, int b) {
+                int w = 0;
+                for (int i = a; i < b; i++) w += 5 + t.charAt(i) % 7; // 5..11 px, uneven on purpose
+                return w;
+            }
+
+            @Override
+            public int widthWithHyphen(int a, int b) {
+                return width(a, b) + hyphen;
+            }
         };
     }
 
     private static TableModel.WordPlan plan(String word) {
-        return TableModel.planWord(word, 0, word.length(), perChar(word), 6);
+        return TableModel.planWord(word, 0, word.length(), perChar(word));
     }
 
     @Test
@@ -404,24 +417,48 @@ public class TableModelTest {
         int first = m.width(0, 10) + 6;
         int second = m.width(10, 20);
         assertEquals(Math.max(first, second) + TableModel.WORD_SLACK, p.minimum);
-        // Too wide for its column: a hyphen point. Fits: none.
-        assertEquals(10, TableModel.hyphenPoint(p, p.minimum));
-        assertEquals(-1, TableModel.hyphenPoint(p, p.full));
-        assertEquals(0, TableModel.markPoints(p, 1).length);
+        assertEquals(p.full, p.whole); // no break unless it must
+        // Too wide for its column: a break at the split. Fits: none.
+        assertEquals(10, TableModel.breakAt(p, p.minimum));
+        assertEquals(-1, TableModel.breakAt(p, p.full));
     }
 
     @Test
-    public void aWordWithPunctuationNeedsNoHyphenAndBreaksOnlyThere() {
+    public void theHyphenIsMeasuredInTheCellsOwnStyle() {
+        // A bold hyphen is wider than the plain one: the minimum follows what the measure says.
+        String word = "Seventh";
+        TableModel.WordPlan plain = TableModel.planWord(word, 0, 7, perChar(word, 6));
+        TableModel.WordPlan bold = TableModel.planWord(word, 0, 7, perChar(word, 9));
+        TableModel.Measure m = perChar(word, 9);
+        assertEquals(Math.max(m.width(0, 4) + 9, m.width(4, 7)) + TableModel.WORD_SLACK, bold.minimum);
+        assertTrue(bold.minimum > plain.minimum);
+    }
+
+    @Test
+    public void aWordWithPunctuationNeedsNoHyphenAndWrapsOnceThere() {
         String word = "well-established";
         TableModel.WordPlan p = plan(word);
         assertEquals(5, p.split);
         assertFalse(p.fallback);
         TableModel.Measure m = perChar(word);
-        assertEquals(Math.max(m.width(0, 5), m.width(5, 16)), p.whole); // "established"
-        assertEquals(p.whole, p.minimum);
-        assertEquals(-1, TableModel.hyphenPoint(p, 1));
-        assertArrayEquals(new int[]{5}, TableModel.markPoints(p, p.whole)); // a space opportunity there
-        assertEquals(0, TableModel.markPoints(p, p.full).length); // fits on one line: untouched
+        assertEquals(p.full, p.whole);
+        // "established" is the wider fragment.
+        assertEquals(m.width(5, 16) + TableModel.WORD_SLACK, p.minimum);
+        assertEquals(5, TableModel.breakAt(p, p.minimum)); // a space-like break there, no hyphen
+        assertEquals(-1, TableModel.breakAt(p, p.full)); // fits on one line: untouched
+    }
+
+    @Test
+    public void severalPunctuationMarksStillWrapOnce() {
+        // Not squeezed to the widest piece: the column holds the wider of two fragments.
+        for (String word : new String[]{"another-very-long-link", "example.com/some/long_path"}) {
+            TableModel.WordPlan p = plan(word);
+            TableModel.Measure m = perChar(word);
+            assertEquals(word, p.full, p.whole);
+            assertEquals(word, Math.max(m.width(0, p.split), m.width(p.split, word.length()))
+                    + TableModel.WORD_SLACK, p.minimum);
+            assertTrue(word, p.minimum > m.width(0, word.length()) / 3); // far above the widest piece
+        }
     }
 
     @Test
@@ -442,54 +479,42 @@ public class TableModelTest {
         for (int i = 0; i < run.length(); i++) widest = Math.max(widest, m.width(i, i + 1));
         assertEquals(widest, p.whole);
         assertEquals(widest, p.minimum); // not half the run
-        assertEquals(0, p.marks.length); // the platform already breaks there
-        assertEquals(-1, TableModel.hyphenPoint(p, widest));
+        assertEquals(-1, TableModel.breakAt(p, widest)); // the platform already breaks there
         assertEquals(widest, plan("日本語").minimum);
     }
 
-    /**
-     * What a layout does with a word in a column [w] px wide, given the breaks the builder
-     * inserts: the widest line it can be forced to have, or -1 if it needs none.
-     */
-    private static int widestUnit(String word, TableModel.WordPlan p, int w) {
-        TableModel.Measure m = perChar(word);
-        if (p.full <= w) return p.full; // one line, untouched
-        List<Integer> cuts = new ArrayList<>();
-        for (int b : TableModel.boundaries(word, 0, word.length())) {
-            // Zero-width spaces after punctuation; CJK boundaries are the platform's own.
-            if (TableModel.isBreakChar(word.codePointBefore(b)) || TableModel.isCjk(word.codePointBefore(b))
-                    || TableModel.isCjk(word.codePointAt(b))) cuts.add(b);
+    @Test
+    public void aWordWrapsAtMostOnceInAColumnAtItsMinimum() {
+        String[] words = {"abcdefghijklmnopqrst", "well-established", "example.com/some/long_path", "abcdef",
+                "a-bcdefghijklmnopqrstuvwxyz", "https://www.example.com/a/very/long/path/to/file.html",
+                "ab-cdefghijklmnop-q", "snake_case_identifier_name", "another-very-long-link", "Seventh",
+                "user@example.com", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "e.g.,thisisoneword",
+                "(parenthesised-text)", "Eighth"};
+        for (String word : words) {
+            TableModel.WordPlan p = plan(word);
+            TableModel.Measure m = perChar(word);
+            int len = word.length();
+            assertEquals(word, p.full, p.whole); // no word breaks while the whole word fits
+            assertTrue(word, p.split >= 0 && p.minimum <= p.full);
+            // The chosen fragments, the first with its hyphen if it needs one, each fit the minimum
+            // (unless that is the whole word, which then needs no break at all).
+            int first = p.fallback ? m.widthWithHyphen(0, p.split) : m.width(0, p.split);
+            assertTrue(word, p.minimum == p.full || first <= p.minimum);
+            assertTrue(word, p.minimum == p.full || m.width(p.split, len) <= p.minimum);
+            // And a layout there breaks only at the split: two lines.
+            for (int w = p.minimum; w < p.full; w += 2) {
+                assertEquals(word, p.split, TableModel.breakAt(p, w));
+            }
+            assertEquals(word, -1, TableModel.breakAt(p, p.full));
         }
-        int h = TableModel.hyphenPoint(p, w);
-        if (h >= 0) cuts.add(h);
-        java.util.Collections.sort(cuts);
-        int widest = 0;
-        int prev = 0;
-        for (int c : cuts) {
-            widest = Math.max(widest, m.width(prev, c) + (c == h ? 6 : 0));
-            prev = c;
-        }
-        return Math.max(widest, m.width(prev, word.length()));
     }
 
     @Test
-    public void aColumnAtItsMinimumNeverForcesABreakInTheMiddleOfAFragment() {
-        String[] words = {"abcdefghijklmnopqrst", "well-established", "example.com/some/long_path", "abcdef",
-                "a-bcdefghijklmnopqrstuvwxyz", "https://www.example.com/a/very/long/path/to/file.html",
-                "ab-cdefghijklmnop-q", "日本語日本語日本語日本語", "abc日本語defghij", "snake_case_identifier_name",
-                "user@example.com", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "Seventh", "e.g.,thisisoneword", "(parenthesised-text)"};
-        for (String word : words) {
-            TableModel.WordPlan p = plan(word);
-            assertTrue(word, p.whole <= p.full);
-            assertTrue(word, p.minimum <= p.whole);
-            if (p.split >= 0 && p.minimum < p.whole) { // a hyphen split: both fragments fit
-                TableModel.Measure m = perChar(word);
-                assertTrue(word, m.width(0, p.split) + (p.fallback ? 6 : 0) <= p.minimum);
-                assertTrue(word, m.width(p.split, word.length()) <= p.minimum);
-            }
-            for (int w = p.minimum; w < p.full + 3; w += 3) {
-                assertTrue(word + " at " + w, widestUnit(word, p, w) <= w);
-            }
+    public void aSplitNeverLeavesLessThanThreeCharactersWhereverItIs() {
+        for (String word : new String[]{"abcdef", "a-bcdefgh", "abcdefg-h", "ab.cdefghij", "abcdefghi.jk"}) {
+            int at = TableModel.breakPoint(word, 0, word.length());
+            assertTrue(word, Character.codePointCount(word, 0, at) >= 3);
+            assertTrue(word, Character.codePointCount(word, at, word.length()) >= 3);
         }
     }
 }

@@ -493,7 +493,6 @@ public final class InlineTables {
             int bw = Math.max(1, Math.round(d));
             int padX = Math.round(5 * d);
             int padY = Math.round(3 * d);
-            int hyphen = (int) Math.ceil(Layout.getDesiredWidth(String.valueOf(TableModel.HYPHEN), tp));
             int[] natural = new int[columns];
             int[] whole = new int[columns]; // longest piece of a word between its break points
             int[] once = new int[columns]; // longest word broken at most once
@@ -503,7 +502,7 @@ public final class InlineTables {
                 for (int c = 0; c < columns; c++) {
                     CharSequence t = row.get(c).text;
                     natural[c] = Math.max(natural[c], (int) Math.ceil(Layout.getDesiredWidth(t, 0, t.length(), tp)));
-                    List<TableModel.WordPlan> words = wordPlans(t, tp, hyphen);
+                    List<TableModel.WordPlan> words = wordPlans(t, tp);
                     for (TableModel.WordPlan p : words) {
                         whole[c] = Math.max(whole[c], p.whole);
                         once[c] = Math.max(once[c], p.minimum);
@@ -557,9 +556,25 @@ public final class InlineTables {
          * ({@link TableModel#planWord}). Measured with [tp] over the cell's own spans, so bold
          * and the like count.
          */
-        private static List<TableModel.WordPlan> wordPlans(CharSequence t, TextPaint tp, int hyphen) {
+        private static List<TableModel.WordPlan> wordPlans(CharSequence t, TextPaint tp) {
             List<TableModel.WordPlan> out = new ArrayList<>();
-            TableModel.Measure measure = (a, b) -> (int) Math.ceil(Layout.getDesiredWidth(t, a, b, tp));
+            TableModel.Measure measure = new TableModel.Measure() {
+                @Override
+                public int width(int a, int b) {
+                    return (int) Math.ceil(Layout.getDesiredWidth(t, a, b, tp));
+                }
+
+                @Override
+                public int widthWithHyphen(int a, int b) {
+                    // A copy of the text with the hyphen put in at b, as layoutCell does: inside a
+                    // word it takes the style (bold, ...) of the text around it, so it measures the same.
+                    // (The copy runs one character past b so a span reaching past it still covers b.)
+                    SpannableStringBuilder s = new SpannableStringBuilder(t, a,
+                            Math.min(t.length(), b + Character.charCount(Character.codePointAt(t, b))));
+                    s.insert(b - a, String.valueOf(TableModel.HYPHEN));
+                    return (int) Math.ceil(Layout.getDesiredWidth(s, 0, b - a + 1, tp));
+                }
+            };
             int i = 0;
             int n = t.length();
             while (i < n) {
@@ -567,29 +582,27 @@ public final class InlineTables {
                 int from = i;
                 while (i < n && !Character.isWhitespace(t.charAt(i))) i++;
                 if (i == from) continue;
-                out.add(TableModel.planWord(t, from, i, measure, hyphen));
+                out.add(TableModel.planWord(t, from, i, measure));
             }
             return out;
         }
 
         /**
-         * One cell laid out [w] px wide. The layout only breaks at spaces and the words' break
-         * points, so zero-width spaces go in (into a copy of the text that keeps its spans, so
-         * links still work) after the punctuation of words too wide for the column, and, where a
-         * word has to break with no punctuation to break at, a hyphen and a zero-width space at
-         * its split point. The hyphen is shown only if the layout does break there: it is
-         * tried, checked, and the check repeated, as adding it can move the break.
+         * One cell laid out [w] px wide. A word too wide for the column gets a zero-width space
+         * at its chosen split point (into a copy of the text that keeps its spans, so links still
+         * work), so it can always break there with each fragment fitting; where the split has no
+         * punctuation before it, a hyphen goes in first. The platform's own break opportunities
+         * (spaces, after hyphens) stay, and a greedy layout needs at most two lines for a word that
+         * starts its own line. The hyphen is shown only if the layout does break there: it is tried,
+         * checked, and the check repeated, as adding it can move the break.
          */
         private static StaticLayout layoutCell(SpannableStringBuilder text, List<TableModel.WordPlan> words,
                                                TextPaint tp, int w, Layout.Alignment align) {
             List<int[]> at = new ArrayList<>(); // {offset, hyphen point index or -1}
             int hyphenPoints = 0;
             for (TableModel.WordPlan p : words) {
-                int h = TableModel.hyphenPoint(p, w);
-                for (int m : TableModel.markPoints(p, w)) {
-                    if (m != h) at.add(new int[]{m, -1});
-                }
-                if (h >= 0) at.add(new int[]{h, hyphenPoints++});
+                int b = TableModel.breakAt(p, w);
+                if (b >= 0) at.add(new int[]{b, p.fallback ? hyphenPoints++ : -1});
             }
             if (at.isEmpty()) return new StaticLayout(text, tp, w, align, 1f, 0f, false);
             Collections.sort(at, (a, b) -> Integer.compare(a[0], b[0]));

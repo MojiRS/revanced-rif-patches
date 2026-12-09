@@ -333,13 +333,18 @@ final class TableModel {
     }
 
     /**
-     * The places inside the word [from, to) of [t] where a line may break (offsets, ascending),
-     * which the layout is made to honour: after punctuation ({@link #isBreakChar}) in a word of
-     * {@link #WHOLE_WORD_CHARS} or more characters (not before its first letter or digit, not
-     * before more punctuation), and next to every CJK character in any word.
+     * The places inside the word [from, to) of [t] where a line may break (offsets, ascending):
+     * after punctuation ({@link #isBreakChar}) in a word of {@link #WHOLE_WORD_CHARS} or more
+     * characters (not before its first letter or digit, not before more punctuation), and next
+     * to every CJK character in any word.
      */
     static int[] boundaries(CharSequence t, int from, int to) {
-        boolean longWord = Character.codePointCount(t, from, to) >= WHOLE_WORD_CHARS;
+        return boundaries(t, from, to, true);
+    }
+
+    /** {@link #boundaries(CharSequence, int, int)}; with [punctuation] false, only the CJK ones. */
+    static int[] boundaries(CharSequence t, int from, int to, boolean punctuation) {
+        boolean longWord = punctuation && Character.codePointCount(t, from, to) >= WHOLE_WORD_CHARS;
         int[] out = new int[8];
         int n = 0;
         boolean sawBody = false;
@@ -403,17 +408,21 @@ final class TableModel {
         return false;
     }
 
-    /** Measures t[from, to) in px (the cell's own spans included). */
+    /** Measures text of the cell in px, in the cell's own style (its spans: bold and the like). */
     interface Measure {
+        /** Width of t[from, to). */
         int width(int from, int to);
+
+        /** Width of t[from, to) followed by {@link #HYPHEN}, which takes the style of the text around it. */
+        int widthWithHyphen(int from, int to);
     }
 
     /**
-     * What a word needs: [full] its width on one line; [whole] the widest piece between its
-     * boundaries (what it needs to wrap only at those); [minimum] what it needs to wrap at most
-     * once, at [split] (-1: the word is short, whole is all it needs). [fallback]: the split is
-     * not a boundary (the layout needs a break there, with a hyphen). [marks] are the boundaries
-     * after punctuation, where the layout gets a zero-width space to be sure of a break there.
+     * What a word needs: [full] its width on one line, which is also [whole], what it needs to
+     * not break at all (except CJK, where the platform breaks anywhere: the widest piece between
+     * CJK characters); [minimum] what it needs to wrap at most once, at [split] (-1: the word
+     * is short or CJK, whole is all it needs). [fallback]: the split is not a boundary (no
+     * punctuation to break at), so the break shows a hyphen.
      */
     static final class WordPlan {
         final int from;
@@ -423,9 +432,8 @@ final class TableModel {
         final int minimum;
         final int split;
         final boolean fallback;
-        final int[] marks;
 
-        WordPlan(int from, int to, int full, int whole, int minimum, int split, boolean fallback, int[] marks) {
+        WordPlan(int from, int to, int full, int whole, int minimum, int split, boolean fallback) {
             this.from = from;
             this.to = to;
             this.full = full;
@@ -433,54 +441,41 @@ final class TableModel {
             this.minimum = minimum;
             this.split = split;
             this.fallback = fallback;
-            this.marks = marks;
         }
     }
 
-    /** Plans the word [from, to) of [t]; [hyphen] is the width of {@link #HYPHEN}. */
-    static WordPlan planWord(CharSequence t, int from, int to, Measure m, int hyphen) {
-        int[] bounds = boundaries(t, from, to);
+    /** Plans the word [from, to) of [t], measured by [m]. */
+    static WordPlan planWord(CharSequence t, int from, int to, Measure m) {
         int full = m.width(from, to);
-        int whole = full;
-        if (bounds.length > 0) {
-            whole = 0;
+        int[] cjk = boundaries(t, from, to, false);
+        if (cjk.length > 0) { // the platform breaks between these anyway: a column needs one piece
+            int widest = 0;
             int prev = from;
-            for (int b : bounds) {
-                whole = Math.max(whole, m.width(prev, b));
+            for (int b : cjk) {
+                widest = Math.max(widest, m.width(prev, b));
                 prev = b;
             }
-            whole = Math.max(whole, m.width(prev, to));
+            widest = Math.max(widest, m.width(prev, to));
+            return new WordPlan(from, to, full, widest, widest, -1, false);
         }
-        int chars = Character.codePointCount(t, from, to);
+        int[] bounds = boundaries(t, from, to);
         int split = breakPoint(t, from, to, bounds);
         boolean fallback = split >= 0 && !isBoundary(bounds, split);
-        int minimum = whole;
+        int minimum = full;
         if (split >= 0) {
-            int first = m.width(from, split) + (fallback ? hyphen : 0);
-            minimum = wordMinimum(chars, whole, first, m.width(split, to));
+            int first = fallback ? m.widthWithHyphen(from, split) : m.width(from, split);
+            minimum = wordMinimum(Character.codePointCount(t, from, to), full, first, m.width(split, to));
         }
-        int[] marks = new int[bounds.length];
-        int n = 0;
-        for (int b : bounds) if (isBreakChar(Character.codePointBefore(t, b))) marks[n++] = b;
-        return new WordPlan(from, to, full, whole, minimum, split, fallback, java.util.Arrays.copyOf(marks, n));
-    }
-
-    private static final int[] NONE = new int[0];
-
-    /**
-     * Where the layout gets a zero-width space so the word breaks after its punctuation, for a
-     * column [w] px wide inside: nowhere if the word fits on a line of its own.
-     */
-    static int[] markPoints(WordPlan p, int w) {
-        return p.full <= w ? NONE : p.marks;
+        return new WordPlan(from, to, full, full, minimum, split, fallback);
     }
 
     /**
-     * Where a word needs a break with a hyphen in a column [w] px wide inside, or -1: only when
-     * the word doesn't fit on a line and its pieces between boundaries don't either.
+     * Where the layout is given a break for the word in a column [w] px wide inside (a
+     * zero-width space there, after a hyphen if {@link WordPlan#fallback}), or -1: nowhere if it
+     * fits on a line of its own, is short or is CJK.
      */
-    static int hyphenPoint(WordPlan p, int w) {
-        return p.fallback && p.full > w && p.whole > w ? p.split : -1;
+    static int breakAt(WordPlan p, int w) {
+        return p.split >= 0 && p.full > w ? p.split : -1;
     }
 
     /**
