@@ -1485,10 +1485,13 @@ public final class InlineImages {
             Drawable animated = decodeAnimated(data);
             if (animated != null) return animated;
         }
-        Bitmap bmp = decodeScaled(data);
+        int[] shown = new int[2];
+        Bitmap bmp = decodeScaled(data, shown);
         if (bmp == null) return null;
         BitmapDrawable bd = new BitmapDrawable(Resources.getSystem(), bmp);
-        bd.setBounds(0, 0, bmp.getWidth(), bmp.getHeight());
+        bd.setFilterBitmap(true);
+        // The on-screen size; a smaller bitmap (not upscaled) is stretched to it when drawn.
+        bd.setBounds(0, 0, shown[0], shown[1]);
         return bd;
     }
 
@@ -1504,23 +1507,34 @@ public final class InlineImages {
             buf.put(data);
             buf.flip();
             ImageDecoder.Source src = ImageDecoder.createSource(buf);
+            final int[] shown = new int[2];
             Drawable d = ImageDecoder.decodeDrawable(src, new ImageDecoder.OnHeaderDecodedListener() {
                 @Override
                 public void onHeaderDecoded(ImageDecoder decoder, ImageDecoder.ImageInfo info,
                                             ImageDecoder.Source source) {
                     Size size = info.getSize();
                     int[] out = outSize(size.getWidth(), size.getHeight());
-                    decoder.setTargetSize(out[0], out[1]);
+                    shown[0] = out[0];
+                    shown[1] = out[1];
+                    // Only ever shrink while decoding: upscaling is left to drawing (below).
+                    if (out[0] < size.getWidth()) decoder.setTargetSize(out[0], out[1]);
                 }
             });
-            d.setBounds(0, 0, d.getIntrinsicWidth(), d.getIntrinsicHeight());
+            if (shown[0] > 0 && shown[1] > 0) d.setBounds(0, 0, shown[0], shown[1]);
+            else d.setBounds(0, 0, d.getIntrinsicWidth(), d.getIntrinsicHeight());
             return d;
         } catch (Throwable t) {
             return null;
         }
     }
 
-    private static Bitmap decodeScaled(byte[] data) {
+    /**
+     * Decodes [data] at most at its on-screen size, which goes into [shown] (width,
+     * height). An image smaller than that is decoded at its own size, not upscaled: the
+     * drawable stretches it when drawn, which looks the same and takes a fraction of the
+     * memory (a 500 px image shown 1000 px wide: a quarter).
+     */
+    private static Bitmap decodeScaled(byte[] data, int[] shown) {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
@@ -1528,6 +1542,12 @@ public final class InlineImages {
 
         int[] out = outSize(bounds.outWidth, bounds.outHeight);
         int outW = out[0], outH = out[1];
+        shown[0] = outW;
+        shown[1] = outH;
+        if (outW >= bounds.outWidth) {
+            // Shown at its own size or larger: decode as is (immutable, so HWUI caches it).
+            return BitmapFactory.decodeByteArray(data, 0, data.length);
+        }
 
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inSampleSize = sampleSize(bounds.outWidth, outW);
