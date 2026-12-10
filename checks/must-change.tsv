@@ -57,3 +57,5 @@ Reduce API calls	free	Lc4/x;.<init>(Landroid/content/Context;)V
 Reduce API calls	platinum	Ld4/x;.<init>(Landroid/content/Context;)V
 Reduce API calls	free	Lc4/n;.s(
 Reduce API calls	platinum	Ld4/n;.s(
+Reduce API calls	free	Lcom/andrewshu/android/reddit/MainActivity;.l1(
+Reduce API calls	platinum	Lcom/andrewshu/android/reddit/MainActivity;.l1(

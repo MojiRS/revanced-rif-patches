@@ -11,6 +11,7 @@ c4.n.i0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/things/objects/Redd
 c4.n.i0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/things/objects/RedditThing;	ReduceApiCalls.aboutLoaded:(Ljava/lang/String;)V	1
 c4.n.s:()V	ReduceApiCalls.skipAboutLoad:(Ljava/lang/String;)Z	1
 c4.x.<init>:(Landroid/content/Context;)V	ReduceApiCalls.subscriptionSyncStarted:(Landroid/content/Context;)V	1
+com.andrewshu.android.reddit.MainActivity.l1:()V	ReduceApiCalls.deferLinkFeed:(Landroid/app/Activity;)Z	1
 com.andrewshu.android.reddit.MainActivity.l1:()V	ShareLinks.interceptIntent:(Landroid/app/Activity;)Z	1
 com.andrewshu.android.reddit.RedditIsFunApplication.onCreate:()V	AdSettings.keepProEnabled:(Landroid/content/Context;)V	1
 com.andrewshu.android.reddit.RedditIsFunApplication.onCreate:()V	Settings.init:(Landroid/content/Context;)V	1

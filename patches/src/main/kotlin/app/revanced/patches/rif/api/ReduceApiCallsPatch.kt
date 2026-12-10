@@ -21,7 +21,12 @@ import app.revanced.patches.rif.shared.RIF_COMPATIBILITY
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.OffsetInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ThreeRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
@@ -102,6 +107,31 @@ private fun Method.specialNameGate(): Int {
     return -1
 }
 
+private const val MAIN_ACTIVITY = "Lcom/andrewshu/android/reddit/MainActivity;"
+private const val FRAGMENT = "Landroidx/fragment/app/Fragment;"
+
+// MainActivity's intent dispatcher `()V` (free/Platinum l1): the only MainActivity method with both of these
+// strings. Matched by shape, not name: Patcheddit (Morphe) wraps `l1` and moves the body to a
+// `morpheOriginal_*` method, which keeps the strings (the wrapper has none).
+internal val linkDispatchFingerprint = fingerprint {
+    returns("V")
+    parameters()
+    custom { method, classDef ->
+        classDef.type == MAIN_ACTIVITY && method.hasConstString("reddit url type %s") && method.hasConstString("thread_uri")
+    }
+}
+
+/** A `FragmentTransaction.add(int, Fragment, String)` call (`invoke-virtual {tx, id, fragment, tag}`), or null. */
+private fun Instruction.fragmentAdd(): MethodReference? {
+    val ref = (this as? ReferenceInstruction)?.reference as? MethodReference ?: return null
+    return ref.takeIf {
+        opcode == Opcode.INVOKE_VIRTUAL && it.returnType == it.definingClass &&
+            it.parameterTypes.toList() == listOf("I", FRAGMENT, "Ljava/lang/String;")
+    }
+}
+
+private val GOTOS = setOf(Opcode.GOTO, Opcode.GOTO_16, Opcode.GOTO_32)
+
 private const val OKHTTP_RESPONSE = "Lokhttp3/e0;"
 
 /** The rif patches screen's "Reduce API calls" category. */
@@ -144,6 +174,13 @@ val reduceApiCallsSettingsResourcePatch = resourcePatch(
                     summary = "Subscriber counts can be up to 30 minutes old.",
                 ),
             )
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "API_LINK_FEED_ON_DEMAND",
+                    "Load link subreddits on demand",
+                    summary = "Posts opened from links don't preload their subreddit; the \u2190 arrow loads it.",
+                ),
+            )
             category.appendChild(doc.checkBoxPreference("API_SKIP_DUPLICATES", "Skip duplicate requests"))
         }
     }
@@ -163,6 +200,7 @@ val reduceApiCallsPatch = bytecodePatch(
         skipBlockedRetries()
         throttleSubscriptionSync()
         reuseSubredditInfo()
+        deferLinkFeed()
     }
 }
 
@@ -358,4 +396,71 @@ private fun BytecodePatchContext.reuseSubredditInfo() {
             invoke-static { v0 }, $EXTENSION->aboutLoaded(Ljava/lang/String;)V
         """,
     )
+}
+
+/**
+ * The feed behind a post opened from a link. `MainActivity.l1`'s COMMENTS case builds one transaction that adds the
+ * subreddit feed (`threads` frame) and then the post (`comments`): `tx.add(a, feed, tag)` whose result is the
+ * receiver of the next `add`. In front of the first add the extension may say "defer": then we continue with the
+ * transaction as if the feed had been added (`vR = vT`) and jump to the second add. The feed fragment, built just
+ * before, is never attached, so it never loads. The Up arrow builds a missing feed itself.
+ *
+ * The scratch register for the extension's answer must be dead: everything from the hook to the first `goto` (which
+ * must lead to a `return-void`) is scanned, and a register that appears nowhere in it is used.
+ */
+private fun BytecodePatchContext.deferLinkFeed() {
+    val method = linkDispatchFingerprint.method
+    val code = method.implementation!!.instructions.toList()
+    val where = "${method.definingClass}->${method.name}"
+    var first = -1
+    for (i in 0 until code.size - 2) {
+        val a = code[i]
+        val b = code[i + 1]
+        val c = code[i + 2]
+        if (a.fragmentAdd() == null || b.opcode != Opcode.MOVE_RESULT_OBJECT || c.fragmentAdd() == null) continue
+        if ((c as FiveRegisterInstruction).registerC != (b as OneRegisterInstruction).registerA) continue
+        if (first >= 0) throw PatchException("more than one chained fragment add in $where")
+        first = i
+    }
+    if (first < 0) throw PatchException("chained fragment add (feed, then comments) not found in $where")
+    val firstAdd = code[first] as FiveRegisterInstruction
+    val result = (code[first + 1] as OneRegisterInstruction).registerA
+    val receiver = firstAdd.registerC
+
+    // The tail after the hook: up to the first goto, which has to end in a return-void.
+    val addresses = IntArray(code.size + 1)
+    for (i in code.indices) addresses[i + 1] = addresses[i] + code[i].codeUnits
+    val gotoIndex = (first until code.size).firstOrNull { code[it] is OffsetInstruction && code[it].opcode in GOTOS }
+        ?: throw PatchException("no goto after the fragment adds in $where")
+    val target = addresses[gotoIndex] + (code[gotoIndex] as OffsetInstruction).codeOffset
+    if (code.indices.firstOrNull { addresses[it] == target }?.let { code[it].opcode } != Opcode.RETURN_VOID) {
+        throw PatchException("the goto after the fragment adds doesn't end the method in $where")
+    }
+    val used = code.subList(first, gotoIndex + 1).flatMap { it.registersUsed() }.toSet()
+    val scratch = (0 until method.implementation!!.registerCount).firstOrNull { it !in used }
+        ?: throw PatchException("no free register for the feed hook in $where")
+
+    val commentsAdd = method.getInstruction(first + 2)
+    method.addInstructionsWithLabels(
+        first,
+        """
+            invoke-static { p0 }, $EXTENSION->deferLinkFeed(Landroid/app/Activity;)Z
+            move-result v$scratch
+            if-eqz v$scratch, :keep
+            move-object v$result, v$receiver
+            goto :comments
+            :keep
+            nop
+        """,
+        ExternalLabel("comments", commentsAdd),
+    )
+}
+
+private fun Instruction.registersUsed(): List<Int> = when (this) {
+    is RegisterRangeInstruction -> (startRegister until startRegister + registerCount).toList()
+    is FiveRegisterInstruction -> listOf(registerC, registerD, registerE, registerF, registerG).take(registerCount)
+    is ThreeRegisterInstruction -> listOf(registerA, registerB, registerC)
+    is TwoRegisterInstruction -> listOf(registerA, registerB)
+    is OneRegisterInstruction -> listOf(registerA)
+    else -> emptyList()
 }

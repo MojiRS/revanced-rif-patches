@@ -4,6 +4,7 @@
 androidx.preference.SeekBarPreference$a.onProgressChanged:(Landroid/widget/SeekBar;IZ)V	StepSeekBarPreference.snap:(Ljava/lang/Object;Landroid/widget/SeekBar;IZ)I	1
 c5.r0.R6:(Lo0/c;Ljava/util/List;)V	ReduceApiCalls.allowInAppMailCheck:()Z	1
 c5.y0.P:(Ljava/io/InputStream;)V	RedditBlocks.inspect:(Ljava/lang/Object;Ljava/io/InputStream;)Ljava/io/InputStream;	1
+com.andrewshu.android.reddit.MainActivity.l1:()V	ReduceApiCalls.deferLinkFeed:(Landroid/app/Activity;)Z	1
 com.andrewshu.android.reddit.MainActivity.l1:()V	ShareLinks.interceptIntent:(Landroid/app/Activity;)Z	1
 com.andrewshu.android.reddit.RedditIsFunApplication.onCreate:()V	Settings.init:(Landroid/content/Context;)V	1
 com.andrewshu.android.reddit.browser.download.DownloadService.V:(Ljava/io/InputStream;Landroid/net/Uri;Ljava/io/File;Landroid/net/Uri;ZZ)V	VideoDownloadDate.stampFile:(Ljava/io/File;)V	1

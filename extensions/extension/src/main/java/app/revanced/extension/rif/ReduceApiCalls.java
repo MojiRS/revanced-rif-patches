@@ -1,5 +1,6 @@
 package app.revanced.extension.rif;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
@@ -18,6 +19,25 @@ public final class ReduceApiCalls {
     private static final String TAG = "RifApiCalls";
 
     private ReduceApiCalls() {}
+
+    // ---- Feed behind a link (MainActivity.l1, the COMMENTS case) ----
+
+    /**
+     * True when rif shouldn't preload the subreddit's feed behind a post opened from a link. rif's toolbar
+     * Up arrow builds a missing feed itself (MainActivity.h2), and hardware Back never shows it. Not when
+     * the intent asks for a particular feed sort (after posting: the feed behind shows NEW), and not with
+     * rif's Dual pane on (the feed is beside the post).
+     */
+    public static boolean deferLinkFeed(Activity activity) {
+        try {
+            if (activity == null || !Settings.apiLinkFeedOnDemand()) return false;
+            if (activity.getIntent() != null && activity.getIntent().hasExtra("thread_sort_option")) return false;
+            return !Settings.dualPaneSetting(activity);
+        } catch (Throwable t) {
+            Log.w(TAG, "link feed check failed", t);
+            return false;
+        }
+    }
 
     // ---- Subscription sync (the picker fragment's onViewCreated, and the sync task's constructor) ----
 

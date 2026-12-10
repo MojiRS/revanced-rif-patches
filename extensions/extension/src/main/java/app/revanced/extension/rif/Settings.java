@@ -38,6 +38,7 @@ public final class Settings {
     public static final String KEY_RANDNSFW_SIDEBAR = "RANDNSFW_SIDEBAR";
     public static final String KEY_API_MAIL_CHECK_MINUTES = "API_MAIL_CHECK_MINUTES";
     public static final String KEY_API_SKIP_DUPLICATES = "API_SKIP_DUPLICATES";
+    public static final String KEY_API_LINK_FEED_ON_DEMAND = "API_LINK_FEED_ON_DEMAND";
     public static final String KEY_API_SUBSCRIPTIONS_HOURLY = "API_SUBSCRIPTIONS_HOURLY";
     public static final String KEY_API_SUBREDDIT_INFO_30MIN = "API_SUBREDDIT_INFO_30MIN";
 
@@ -259,6 +260,25 @@ public final class Settings {
     /** Reload a subreddit's about info at most every 30 minutes. On by default. */
     public static boolean apiSubredditInfo30Min() {
         return get(KEY_API_SUBREDDIT_INFO_30MIN, true);
+    }
+
+    /** A post opened from a link doesn't preload its subreddit's feed; the Up arrow loads it. On by default. */
+    public static boolean apiLinkFeedOnDemand() {
+        return get(KEY_API_LINK_FEED_ON_DEMAND, true);
+    }
+
+    /** rif's own "Dual pane" setting (default from rif's resource): then the feed beside the post is visible, so it must load. */
+    static boolean dualPaneSetting(Context ctx) {
+        try {
+            SharedPreferences p = prefs();
+            if (p == null || ctx == null) return false;
+            boolean def = false;
+            int id = ctx.getResources().getIdentifier("pref_dualpane_default", "bool", ctx.getPackageName());
+            if (id != 0) def = ctx.getResources().getBoolean(id);
+            return p.getBoolean("DUALPANE_2", def);
+        } catch (Throwable t) {
+            return true; // unknown: keep rif's behaviour
+        }
     }
 
     /** "Skip duplicate requests": no token refresh + retry on a permanent block page, one profile load, cached galleries. On by default. */
