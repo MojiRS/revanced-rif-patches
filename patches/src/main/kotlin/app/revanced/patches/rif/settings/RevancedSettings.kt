@@ -172,3 +172,42 @@ internal fun Document.seekBarPreference(
     setAttribute("android:defaultValue", default.toString())
     if (dependency != null) setAttribute("android:dependency", dependency)
 }
+
+/**
+ * Builds a `<ListPreference>` stored as text ([default] is one of the values in the
+ * [valuesArray]), shown the way rif's own lists are: a dialog titled [title], the chosen entry as
+ * the summary. A [summary] containing `%s` replaces the plain chosen-entry summary (`%s` = the entry).
+ * [entriesArray] and [valuesArray] are `@array` resource names (see [addStringArray]).
+ */
+internal fun Document.listPreference(
+    key: String,
+    title: String,
+    entriesArray: String,
+    valuesArray: String,
+    default: String,
+    summary: String? = null,
+    dependency: String? = null,
+): Element = createElement("ListPreference").apply {
+    setAttribute("android:key", key)
+    setAttribute("app:title", title)
+    setAttribute("android:dialogTitle", title)
+    setAttribute("android:entries", "@array/$entriesArray")
+    setAttribute("android:entryValues", "@array/$valuesArray")
+    setAttribute("android:defaultValue", default)
+    if (summary != null) setAttribute("app:summary", summary) else setAttribute("app:useSimpleSummaryProvider", "true")
+    if (dependency != null) setAttribute("android:dependency", dependency)
+}
+
+/** Adds `<string-array name=[name]>` with [items] to `res/values/arrays.xml` (for [listPreference]). */
+internal fun ResourcePatchContext.addStringArray(name: String, items: List<String>) {
+    document("res/values/arrays.xml").use { doc ->
+        val array = doc.createElement("string-array")
+        array.setAttribute("name", name)
+        for (item in items) {
+            val e = doc.createElement("item")
+            e.textContent = item
+            array.appendChild(e)
+        }
+        doc.documentElement.appendChild(array)
+    }
+}

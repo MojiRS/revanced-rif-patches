@@ -2,10 +2,16 @@
 # Covers our bundle applied alone to the stock APK. Columns: rif method, extension method, count.
 # Rewrite it after an intended hook change and review the diff.
 androidx.preference.SeekBarPreference$a.onProgressChanged:(Landroid/widget/SeekBar;IZ)V	StepSeekBarPreference.snap:(Ljava/lang/Object;Landroid/widget/SeekBar;IZ)I	1
+b5.r0.c7:(Lo0/c;Ljava/util/List;)V	ReduceApiCalls.allowInAppMailCheck:()Z	1
 b5.y0.P:(Ljava/io/InputStream;)V	RedditBlocks.inspect:(Ljava/lang/Object;Ljava/io/InputStream;)Ljava/io/InputStream;	1
+c4.f.j3:(Landroid/view/View;Landroid/os/Bundle;)V	ReduceApiCalls.allowSubscriptionSync:(Z)Z	1
 c4.i.p:(Lc4/o;I)V	RandomSubreddit.pickerLabel:(Ljava/lang/String;I)Ljava/lang/String;	1
 c4.i.r:()V	RandomSubreddit.addPickerRow:(Ljava/util/ArrayList;)V	1
 c4.n.i0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/things/objects/RedditThing;	CommentMedia.aboutStream:(Ljava/io/InputStream;)Ljava/io/InputStream;	1
+c4.n.i0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/things/objects/RedditThing;	ReduceApiCalls.aboutLoaded:(Ljava/lang/String;)V	1
+c4.n.s:()V	ReduceApiCalls.skipAboutLoad:(Ljava/lang/String;)Z	1
+c4.x.<init>:(Landroid/content/Context;)V	ReduceApiCalls.subscriptionSyncStarted:(Landroid/content/Context;)V	1
+com.andrewshu.android.reddit.MainActivity.l1:()V	ReduceApiCalls.deferLinkFeed:(Landroid/app/Activity;)Z	1
 com.andrewshu.android.reddit.MainActivity.l1:()V	ShareLinks.interceptIntent:(Landroid/app/Activity;)Z	1
 com.andrewshu.android.reddit.RedditIsFunApplication.onCreate:()V	AdSettings.keepProEnabled:(Landroid/content/Context;)V	1
 com.andrewshu.android.reddit.RedditIsFunApplication.onCreate:()V	Settings.init:(Landroid/content/Context;)V	1
@@ -49,6 +55,8 @@ com.andrewshu.android.reddit.things.objects.ThreadThing.e:(Landroid/text/Spannab
 com.andrewshu.android.reddit.user.c$c.a:(Landroid/view/MenuItem;)Z	PostToProfile.profileMenuItem:(Landroid/app/Activity;Landroid/view/MenuItem;)Z	1
 com.andrewshu.android.reddit.user.c$c.d:(Landroid/view/Menu;)V	PostToProfile.profileMenu:(Landroid/view/Menu;Landroid/app/Activity;)V	1
 com.andrewshu.android.reddit.user.c$c.d:(Landroid/view/Menu;)V	PostToProfile.profileOwn:(Z)V	1
+com.andrewshu.android.reddit.user.c.A8:()V	ReduceApiCalls.profileLoadsStarted:(Ljava/lang/Object;)V	1
+com.andrewshu.android.reddit.user.c.c7:(Lo0/c;Ljava/util/List;)V	ReduceApiCalls.skipProfileReload:(Ljava/lang/Object;)Z	1
 com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.LegacyYouTubePlayerView.setCustomPlayerUi:(Landroid/view/View;)V	YouTubePlayerControls.onPlayerUi:(Landroid/view/ViewGroup;Landroid/view/View;)V	1
 d.c.d:(Landroid/content/Context;Ljava/lang/String;)Landroid/content/Intent;	ImageHosting.pickerIntent:(Landroid/content/Intent;)Landroid/content/Intent;	1
 e2.b.L6:(Landroidx/recyclerview/widget/RecyclerView$h;)Landroidx/recyclerview/widget/RecyclerView$h;	Settings.blockAds:()Z	1
@@ -58,9 +66,12 @@ e5.n.d7:(Lo0/c;)V	RedditBlocks.handle:(Ljava/lang/Object;Landroid/content/Contex
 e5.u.C:(Landroid/widget/TextView;Landroid/view/View;)V	Polls.bind:(Landroid/widget/TextView;)V	1
 e5.u.o:(Le5/z;Lcom/andrewshu/android/reddit/things/objects/ThreadThing;)V	InlineImages.attach:(Landroid/widget/TextView;)V	1
 h2.c$a.d0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/browser/redditgallery/GalleryThreadThing;	GalleryRepair.repairGallery:(Ljava/io/InputStream;)Ljava/io/InputStream;	1
+h2.c$a.e0:(Lcom/andrewshu/android/reddit/browser/redditgallery/GalleryThreadThing;)V	ReduceApiCalls.galleryLoaded:(Ljava/lang/String;Ljava/lang/Object;)V	1
+h2.c.v:()V	ReduceApiCalls.cachedGallery:(Ljava/lang/String;)Ljava/lang/Object;	1
 h3.c.H:([Ljava/lang/Void;)Ljava/lang/Object;	RandomSubreddit.resolve:(Landroid/net/Uri;)Landroid/net/Uri;	1
 h3.c.H:([Ljava/lang/Void;)Ljava/lang/Object;	ShareLinks.holdRequest:(Landroid/net/Uri;)Z	1
 h3.c.Y:(Lokhttp3/e0;Lokhttp3/f0;ZLjava/lang/String;)Ljava/lang/Object;	RedditBlocks.noteRequest:(Z)V	1
+h3.c.Y:(Lokhttp3/e0;Lokhttp3/f0;ZLjava/lang/String;)Ljava/lang/Object;	ReduceApiCalls.skipTokenRetry:(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Z	1
 i5.f.O2:(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;	CommentMedia.onPostEditDialog:(Ljava/lang/Object;Landroid/view/View;Landroid/widget/EditText;Landroid/os/Bundle;)V	1
 j2.a$b.h0:(Lcom/andrewshu/android/reddit/things/objects/ThreadMediaRedditVideo;)V	VideoLinks.orStreamFallback:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;	1
 j2.c$b.f0:(Lcom/andrewshu/android/reddit/things/objects/ThreadMediaRedditVideo;)V	VideoProcessing.metadataToast:(Ljava/lang/Object;Landroid/content/Context;II)V	1
