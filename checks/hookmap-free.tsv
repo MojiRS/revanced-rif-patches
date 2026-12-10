@@ -26,6 +26,7 @@ com.andrewshu.android.reddit.comments.reply.t.O2:(Landroid/view/LayoutInflater;L
 com.andrewshu.android.reddit.comments.reply.t.O2:(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;	ImageHosting.setUserAgent:(Ljava/lang/String;)V	1
 com.andrewshu.android.reddit.comments.reply.t.w5:(Lcom/andrewshu/android/reddit/things/objects/CommentThing;Lcom/andrewshu/android/reddit/things/objects/CommentThing;)Lcom/andrewshu/android/reddit/comments/reply/t;	CommentMedia.putEditLink:(Landroid/os/Bundle;Ljava/lang/String;)V	1
 com.andrewshu.android.reddit.comments.reply.t.x5:(Lcom/andrewshu/android/reddit/things/objects/ThreadThing;Lcom/andrewshu/android/reddit/things/objects/CommentThing;)Lcom/andrewshu/android/reddit/comments/reply/t;	CommentMedia.putEditLink:(Landroid/os/Bundle;Ljava/lang/String;)V	1
+com.andrewshu.android.reddit.layout.TextSelectionDelayFrameLayout.dispatchTouchEvent:(Landroid/view/MotionEvent;)Z	InlineTables.frameTouch:(Landroid/view/ViewGroup;Landroid/view/MotionEvent;)Z	1
 com.andrewshu.android.reddit.settings.GeneralSettingsFragment.N4:()V	AdSettings.hideAdRows:(Ljava/lang/Object;)V	1
 com.andrewshu.android.reddit.settings.SecurityPrivacySettingsFragment.j3:(Landroid/view/View;Landroid/os/Bundle;)V	AdSettings.hideRevokeConsentRow:(Ljava/lang/Object;)V	1
 com.andrewshu.android.reddit.settings.export.c.A:([Ljava/lang/Void;)Ljava/lang/Boolean;	HistoryImport.onImportEntry:(Ljava/lang/String;Ljava/util/zip/ZipInputStream;)V	1

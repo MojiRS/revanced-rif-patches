@@ -1,6 +1,9 @@
 package app.revanced.patches.rif.comments
 
+import app.revanced.patcher.extensions.ExternalLabel
 import app.revanced.patcher.extensions.InstructionExtensions.addInstructions
+import app.revanced.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.revanced.patcher.extensions.InstructionExtensions.getInstruction
 import app.revanced.patcher.extensions.InstructionExtensions.instructions
 import app.revanced.patcher.fingerprint
 import app.revanced.patcher.patch.bytecodePatch
@@ -105,6 +108,14 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                 )
             }
             category.appendChild(doc.checkBoxPreference("INLINE_TABLES", "Inline tables"))
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "INLINE_TABLES_SCROLL",
+                    "Scroll wide tables",
+                    dependency = "INLINE_TABLES",
+                    summary = "When off, wide tables shrink to fit",
+                ),
+            )
             // Enabled while images, videos or tables is on (RevancedSettingsFragment).
             category.appendChild(
                 doc.checkBoxPreference(
@@ -223,6 +234,18 @@ internal val seekBarProgressChangedFingerprint = fingerprint {
         classDef.type.startsWith("Landroidx/preference/SeekBarPreference$") &&
             method.name == "onProgressChanged" &&
             method.parameterTypes.map { it.toString() } == listOf("Landroid/widget/SeekBar;", "I", "Z")
+    }
+}
+
+// The frame rif wraps comment and post bodies in (name kept in both builds). Its dispatchTouchEvent
+// holds a touch back from the body and only watches for vertical moves; InlineTables.frameTouch runs
+// first, to scroll a wide inline table sideways (I-75).
+internal val bodyFrameDispatchTouchFingerprint = fingerprint {
+    custom { method, classDef ->
+        classDef.type == "Lcom/andrewshu/android/reddit/layout/TextSelectionDelayFrameLayout;" &&
+            method.name == "dispatchTouchEvent" &&
+            method.returnType == "Z" &&
+            method.parameterTypes.map { it.toString() } == listOf("Landroid/view/MotionEvent;")
     }
 }
 
@@ -364,6 +387,22 @@ val inlineCommentImagesPatch = bytecodePatch(
                     return-object v0
                 """,
             ) ?: throw PatchException("Polls.rifUserAgent not found")
+
+        // Sideways scrolling of wide tables: frameTouch(frame, event) at the entry of the body frame's
+        // dispatchTouchEvent; true = the touch is ours, return true. p0 = frame, p1 = event; v0 is a scratch
+        // local (5 registers, 2 parameters in both builds).
+        val frameTouch = bodyFrameDispatchTouchFingerprint.method
+        requireScratchRegister(frameTouch)
+        frameTouch.addInstructionsWithLabels(
+            0,
+            """
+                invoke-static { p0, p1 }, $TABLES_EXTENSION->frameTouch(Landroid/view/ViewGroup;Landroid/view/MotionEvent;)Z
+                move-result v0
+                if-eqz v0, :rif
+                return v0
+            """,
+            ExternalLabel("rif", frameTouch.getInstruction(0)),
+        )
 
         // 3) Full screen from an inline video continues where it was (FullscreenHandoff.kt).
         hookFullscreenHandoff()

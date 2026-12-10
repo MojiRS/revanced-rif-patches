@@ -509,6 +509,96 @@ public class TableModelTest {
         }
     }
 
+    // ---- scrolling tables (I-75) ----
+
+    @Test
+    public void scrollWidthsOfATableThatFitsAreItsNaturalWidthsLikeTheShrinkingOnes() {
+        int[] nat = {100, 60, 40};
+        int[] whole = {50, 60, 20};
+        int[] once = {30, 40, 20};
+        // 200 px of columns in 300: both give the natural widths.
+        assertArrayEquals(nat, TableModel.scrollWidths(nat, whole, 298));
+        assertArrayEquals(TableModel.columnWidths(nat, whole, once, 296), TableModel.scrollWidths(nat, whole, 298));
+        // Exactly full.
+        assertArrayEquals(nat, TableModel.scrollWidths(nat, whole, 200));
+    }
+
+    @Test
+    public void scrollWidthsKeepEveryColumnAtItsNaturalWidthEvenWhenTheyDontFit() {
+        int[] nat = {200, 200, 200};
+        int[] whole = {40, 40, 40};
+        int[] w = TableModel.scrollWidths(nat, whole, 300);
+        assertArrayEquals(nat, w); // 600 px in a 300 px view: scrolls, nothing shrinks
+    }
+
+    @Test
+    public void oneHugeCellIsCappedAtTheVisibleWidth() {
+        int[] nat = {5000, 80};
+        int[] whole = {120, 60}; // longest word 120
+        int[] w = TableModel.scrollWidths(nat, whole, 300);
+        assertEquals(300, w[0]);
+        assertEquals(80, w[1]);
+    }
+
+    @Test
+    public void aWordWiderThanTheCapKeepsItsWidth() {
+        int[] nat = {900, 80};
+        int[] whole = {700, 60}; // a long URL, wider than the screen
+        int[] w = TableModel.scrollWidths(nat, whole, 300);
+        assertEquals(700, w[0]); // never broken
+        assertEquals(80, w[1]);
+    }
+
+    @Test
+    public void aColumnIsNeverNarrowerThanItsLongestWordOrOnePixel() {
+        int[] w = TableModel.scrollWidths(new int[]{0, 50}, new int[]{0, 70}, 10);
+        assertEquals(1, w[0]);
+        assertEquals(50, w[1]); // whole can't exceed natural: natural wins
+    }
+
+    @Test
+    public void clampScrollKeepsTheTableWithinItsEnds() {
+        assertEquals(0, TableModel.clampScroll(-30, 800, 300));
+        assertEquals(120, TableModel.clampScroll(120, 800, 300));
+        assertEquals(500, TableModel.clampScroll(900, 800, 300));
+        assertEquals(0, TableModel.clampScroll(40, 300, 300)); // fits
+        assertEquals(0, TableModel.clampScroll(40, 200, 300)); // narrower than the view
+    }
+
+    @Test
+    public void clampingAfterAWidthChangeMovesTheOffsetBack() {
+        int scroll = 500; // at the end of an 800 px table in 300
+        assertEquals(300, TableModel.clampScroll(scroll, 600, 300)); // the table shrank
+        assertEquals(0, TableModel.clampScroll(scroll, 280, 300)); // now it fits
+    }
+
+    @Test
+    public void theRightFadeThinsOutAtTheEndAndTheLeftOneAppearsAtTheStart() {
+        int max = 500;
+        int fade = 60;
+        assertEquals(1f, TableModel.fadeRight(0, max, fade), 0f);
+        assertEquals(1f, TableModel.fadeRight(max - fade, max, fade), 0f);
+        assertEquals(0.5f, TableModel.fadeRight(max - 30, max, fade), 0.001f);
+        assertEquals(0f, TableModel.fadeRight(max, max, fade), 0f);
+        assertEquals(0f, TableModel.fadeLeft(0, fade), 0f);
+        assertEquals(0.25f, TableModel.fadeLeft(15, fade), 0.001f);
+        assertEquals(1f, TableModel.fadeLeft(fade, fade), 0f);
+        assertEquals(1f, TableModel.fadeLeft(300, fade), 0f);
+        // No fade width: all or nothing, never a division by zero.
+        assertEquals(1f, TableModel.fadeRight(0, 10, 0), 0f);
+        assertEquals(0f, TableModel.fadeRight(10, 10, 0), 0f);
+    }
+
+    @Test
+    public void aDragIsSidewaysOnlyPastTheSlopAndMoreSidewaysThanUp() {
+        assertTrue(TableModel.horizontalDrag(30, 5, 20));
+        assertTrue(TableModel.horizontalDrag(-30, 5, 20));
+        assertFalse(TableModel.horizontalDrag(15, 0, 20)); // within the slop
+        assertFalse(TableModel.horizontalDrag(30, 40, 20)); // a vertical drag scrolls the list
+        assertFalse(TableModel.horizontalDrag(30, -30, 20)); // a tie isn't sideways
+        assertFalse(TableModel.horizontalDrag(0, 0, 20));
+    }
+
     @Test
     public void aSplitNeverLeavesLessThanThreeCharactersWhereverItIs() {
         for (String word : new String[]{"abcdef", "a-bcdefgh", "abcdefg-h", "ab.cdefghij", "abcdefghi.jk"}) {

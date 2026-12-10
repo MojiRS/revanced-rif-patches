@@ -17,6 +17,7 @@ com.andrewshu.android.reddit.comments.reply.t.D2:(Landroid/view/LayoutInflater;L
 com.andrewshu.android.reddit.comments.reply.t.D2:(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;	ImageHosting.setUserAgent:(Ljava/lang/String;)V	1
 com.andrewshu.android.reddit.comments.reply.t.l5:(Lcom/andrewshu/android/reddit/things/objects/CommentThing;Lcom/andrewshu/android/reddit/things/objects/CommentThing;)Lcom/andrewshu/android/reddit/comments/reply/t;	CommentMedia.putEditLink:(Landroid/os/Bundle;Ljava/lang/String;)V	1
 com.andrewshu.android.reddit.comments.reply.t.m5:(Lcom/andrewshu/android/reddit/things/objects/ThreadThing;Lcom/andrewshu/android/reddit/things/objects/CommentThing;)Lcom/andrewshu/android/reddit/comments/reply/t;	CommentMedia.putEditLink:(Landroid/os/Bundle;Ljava/lang/String;)V	1
+com.andrewshu.android.reddit.layout.TextSelectionDelayFrameLayout.dispatchTouchEvent:(Landroid/view/MotionEvent;)Z	InlineTables.frameTouch:(Landroid/view/ViewGroup;Landroid/view/MotionEvent;)Z	1
 com.andrewshu.android.reddit.settings.export.c.A:([Ljava/lang/Void;)Ljava/lang/Boolean;	HistoryImport.onImportEntry:(Ljava/lang/String;Ljava/util/zip/ZipInputStream;)V	1
 com.andrewshu.android.reddit.submit.SubmitTask.d0:()[Landroidx/core/util/c;	ImageHosting.fixParams:([Landroidx/core/util/c;Ljava/lang/Object;)[Landroidx/core/util/c;	1
 com.andrewshu.android.reddit.submit.SubmitTask.d0:()[Landroidx/core/util/c;	ImageHosting.setUserAgent:(Ljava/lang/String;)V	1

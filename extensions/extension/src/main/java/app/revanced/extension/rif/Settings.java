@@ -30,6 +30,7 @@ public final class Settings {
     public static final String KEY_INLINE_POLLS_HIDE_URL = "INLINE_POLLS_HIDE_URL";
     public static final String KEY_INLINE_VIDEOS_PROGRESS_BAR = "INLINE_VIDEOS_PROGRESS_BAR";
     public static final String KEY_INLINE_TABLES = "INLINE_TABLES";
+    public static final String KEY_INLINE_TABLES_SCROLL = "INLINE_TABLES_SCROLL";
     public static final String KEY_YOUTUBE_CAPTIONS_LANDSCAPE = "YOUTUBE_CAPTIONS_LANDSCAPE";
     public static final String KEY_YOUTUBE_CAPTIONS_VERTICAL = "YOUTUBE_CAPTIONS_VERTICAL";
     public static final String KEY_YOUTUBE_CAPTIONS_SHORTS = "YOUTUBE_CAPTIONS_SHORTS";
@@ -180,6 +181,11 @@ public final class Settings {
     /** Markdown tables drawn inline (on by default; independent of "Inline images"). */
     public static boolean inlineTables() {
         return get(KEY_INLINE_TABLES, true);
+    }
+
+    /** Wide inline tables scroll sideways at their natural width; off, they shrink to fit (I-42, I-68). */
+    public static boolean inlineTablesScroll() {
+        return get(KEY_INLINE_TABLES_SCROLL, true);
     }
 
     public static boolean autoplayInlineVideos() {
