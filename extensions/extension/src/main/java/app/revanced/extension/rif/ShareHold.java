@@ -20,7 +20,7 @@ final class ShareHold {
     /** A request this long after the placeholder was created isn't its first listing load. */
     static final long CLAIM_WINDOW_MS = 3000;
     /** The longest a request waits; then it proceeds as it would have without the hold. */
-    static final long HOLD_CAP_MS = 10000;
+    static final long HOLD_CAP_MS = 13000; // a cold-start relaunch after a failed resolve took ~10 s from the claim (emulator, 2026-12-09)
 
     // /r/<sub> or /r/<sub>/ , optionally followed by a sort segment, optionally ".json".
     private static final Pattern SORT = Pattern.compile(
