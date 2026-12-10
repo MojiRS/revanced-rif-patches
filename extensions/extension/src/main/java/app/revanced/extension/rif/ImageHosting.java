@@ -85,6 +85,14 @@ public final class ImageHosting {
     private static final long POLL_TIMEOUT_MS = 30000;
     /** Videos are processed before the post shows up. */
     private static final long POLL_TIMEOUT_VIDEO_MS = 60000;
+    /** How long a post's websocket is listened to at most (a submit that never happens can't leak it). */
+    private static final long SOCKET_CAP_MS = 70000;
+    /**
+     * How long the post is awaited on the websocket alone before polling too. API test 2026-12-09:
+     * the message came 0.8-2 s after the submit reply for an image and for a video (on creation, not
+     * after processing).
+     */
+    private static final long SOCKET_WINDOW_MS = 10000;
     /** Slack (server clock vs this device's) when matching a post by title and creation time. */
     private static final long CLOCK_SLACK_S = 120;
 
@@ -111,6 +119,10 @@ public final class ImageHosting {
         /** Title and time of the post made with this asset (see {@link #findPost}); not persisted. */
         String title;
         long submittedAtMs;
+        /** The upload's websocket_url (a video's own, not its poster's), which announces the post; may be null. */
+        String wsUrl;
+        /** Listening on {@link #wsUrl} since the submit started; not persisted. */
+        MediaSocket socket;
 
         Asset(String url, String id, String sourceString, Context context, String mime, String posterUrl,
                 long uploadedAtMs) {
@@ -487,11 +499,32 @@ public final class ImageHosting {
             pairs[kindAt] = c.a("kind", "image");
         }
         persist(asset);
+        listen(asset);
         synchronized (ASSETS) {
             pendingPost = asset;
         }
         if (task != null) FIXED.put(task, new Fixed(pairs, asset));
         return pairs;
+    }
+
+    /**
+     * Starts listening on the upload's websocket, before the post is sent so that its announcement can't
+     * be missed. One socket per asset: rif asks for the parameters twice, and the second ask reuses it.
+     */
+    private static void listen(Asset asset) {
+        try {
+            if (asset.socket == null && asset.wsUrl != null) {
+                asset.socket = MediaSocket.open(asset.wsUrl, SOCKET_CAP_MS);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "websocket not opened: " + t);
+        }
+    }
+
+    private static void closeSocket(Asset asset) {
+        MediaSocket s = asset.socket;
+        asset.socket = null;
+        if (s != null) s.close();
     }
 
     /** Tells the user why the submit stopped (a toast; rif adds its own "Submission failed" one). */
@@ -561,6 +594,7 @@ public final class ImageHosting {
             String text = new String(raw, UTF8);
             String userPage = pendingReplyUserPage(text);
             if (userPage == null) {
+                closeSocket(asset);
                 if (hasErrors(text) && asset.submitted) {
                     // Reddit refused the post: the upload is unused, so a retry needs no new one.
                     asset.submitted = false;
@@ -568,13 +602,14 @@ public final class ImageHosting {
                 }
                 return new ByteArrayInputStream(raw);
             }
-            String[] post = waitForPost(asset);
+            String[] post = waitForPost(asset, replyWebsocketUrl(text));
             String reply = post != null
                     ? successReply("https://www.reddit.com" + post[0], post[1])
                     : successReply(userPage, "");
             return new ByteArrayInputStream(reply.getBytes(UTF8));
         } catch (Throwable t) {
             Log.w(TAG, "response rewrite failed", t);
+            closeSocket(asset);
             return new ByteArrayInputStream(raw);
         }
     }
@@ -674,6 +709,8 @@ public final class ImageHosting {
     static final class Lease {
         String action;
         String id;
+        /** asset.websocket_url, or null. */
+        String ws;
         final List<String[]> fields = new ArrayList<>();
     }
 
@@ -682,7 +719,10 @@ public final class ImageHosting {
         JSONObject args = o.getJSONObject("args");
         Lease lease = new Lease();
         lease.action = args.getString("action");
-        lease.id = o.getJSONObject("asset").getString("asset_id");
+        JSONObject asset = o.getJSONObject("asset");
+        lease.id = asset.getString("asset_id");
+        String ws = asset.optString("websocket_url", "");
+        lease.ws = ws.length() > 0 ? ws : null;
         JSONArray fields = args.getJSONArray("fields");
         for (int i = 0; i < fields.length(); i++) {
             JSONObject f = fields.getJSONObject(i);
@@ -723,6 +763,17 @@ public final class ImageHosting {
             if (data.optString("url", "").length() > 0) return null;
             if (data.optString("websocket_url", "").length() == 0) return null;
             return data.optString("user_submitted_page", "");
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /** The submit reply's websocket_url, or null. */
+    static String replyWebsocketUrl(String body) {
+        try {
+            JSONObject data = new JSONObject(body).getJSONObject("json").optJSONObject("data");
+            String ws = data != null ? data.optString("websocket_url", "") : "";
+            return ws.length() > 0 ? ws : null;
         } catch (JSONException e) {
             return null;
         }
@@ -878,8 +929,10 @@ public final class ImageHosting {
         }
 
         Context app = ctx.getApplicationContext();
-        return new Asset(assetUrl(l.action, l.id), l.id, uri.toString(), app != null ? app : ctx, sniff.mime,
+        Asset made = new Asset(assetUrl(l.action, l.id), l.id, uri.toString(), app != null ? app : ctx, sniff.mime,
                 posterUrl, System.currentTimeMillis());
+        made.wsUrl = l.ws;
+        return made;
     }
 
     /** Keeps the asset in memory and in SharedPreferences (the URL field outlives this process). */
@@ -952,6 +1005,7 @@ public final class ImageHosting {
                 if (a.sourceString != null) o.put("src", a.sourceString);
                 if (a.mime != null) o.put("mime", a.mime);
                 if (a.posterUrl != null) o.put("poster", a.posterUrl);
+                if (a.wsUrl != null) o.put("ws", a.wsUrl);
                 o.put("at", a.uploadedAtMs);
                 o.put("sent", a.submitted);
                 o.put("gif", a.gif);
@@ -977,6 +1031,7 @@ public final class ImageHosting {
                 Asset a = new Asset(url, id, o.has("src") ? o.optString("src", null) : null, ctx,
                         o.has("mime") ? o.optString("mime", null) : null,
                         o.has("poster") ? o.optString("poster", null) : null, o.optLong("at", 0));
+                a.wsUrl = o.has("ws") ? o.optString("ws", null) : null;
                 a.submitted = o.optBoolean("sent", false);
                 a.gif = o.optBoolean("gif", false);
                 all.add(a);
@@ -1192,12 +1247,24 @@ public final class ImageHosting {
     // ------------------------------------------------------ response lookup
 
     /**
-     * Polls the user's newest posts until the one for {@code asset} shows up (up to 30 s, a video 60 s
-     * as it is processed first); {permalink, id} or null.
+     * Waits for the post of {@code asset} (up to 30 s, a video 60 s as it is processed first);
+     * {permalink, id} or null. First on the upload's websocket, which announces the post without any
+     * request (a window of 10 s); then, and if the socket fails, by polling the user's
+     * newest posts as before, looking at the socket between polls. The socket is closed on return.
      */
-    private static String[] waitForPost(Asset asset) {
-        long end = System.currentTimeMillis() + (asset.isVideo() ? POLL_TIMEOUT_VIDEO_MS : POLL_TIMEOUT_MS);
+    private static String[] waitForPost(Asset asset, String replyWs) {
+        long start = System.currentTimeMillis();
+        long end = start + (asset.isVideo() ? POLL_TIMEOUT_VIDEO_MS : POLL_TIMEOUT_MS);
         try {
+            if (asset.socket == null && replyWs != null) {
+                // An older record (no websocket URL) or a lost socket: the reply's URL, if the post is not done yet.
+                asset.socket = MediaSocket.open(replyWs, SOCKET_CAP_MS);
+            }
+            MediaSocket socket = asset.socket;
+            if (socket != null) {
+                String[] post = fromSocket(socket.await(Math.min(SOCKET_WINDOW_MS, end - System.currentTimeMillis())), start);
+                if (post != null) return post;
+            }
             String name = userName(asset.context);
             if (name == null || name.length() == 0) return null;
             String url = API + "/user/" + URLEncoder.encode(name, "UTF-8") + "/submitted.json?sort=new&limit=5&raw_json=1";
@@ -1209,17 +1276,34 @@ public final class ImageHosting {
                     String[] post = asset.isVideo()
                             ? findPost(r.body, asset.id, asset.title, asset.submittedAtMs / 1000 - CLOCK_SLACK_S)
                             : findPost(r.body, asset.id);
-                    if (post != null) return post;
+                    if (post != null) {
+                        Log.w(TAG, "post found by poll after " + (System.currentTimeMillis() - start) + " ms");
+                        return post;
+                    }
                 } else {
                     Log.w(TAG, "submitted listing " + r.code);
+                }
+                if (socket != null) {
+                    String[] post = fromSocket(socket.await(0), start);
+                    if (post != null) return post;
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Throwable t) {
             Log.w(TAG, "post lookup failed: " + t);
+        } finally {
+            closeSocket(asset);
         }
         return null;
+    }
+
+    /** The post a socket answer names, or null (no answer, "failed", or a URL without a post id). */
+    private static String[] fromSocket(String answer, long start) {
+        if (answer == null || MediaSocket.FAILED.equals(answer)) return null;
+        String[] post = MediaSocket.redirectPost(answer);
+        if (post != null) Log.w(TAG, "post found by socket after " + (System.currentTimeMillis() - start) + " ms");
+        return post;
     }
 
     // -------------------------------------------------------------- file io
