@@ -243,7 +243,7 @@ How it works: rif saves every video except v.redd.it by copying the downloaded b
 
 ## Reduce API calls
 
-Cuts requests rif makes to Reddit that you don't see the result of, so rif stays well within Reddit's limits for third-party apps. Each change has its own setting (Settings → rif patches → Reduce API calls).
+Cuts repeated or early requests rif makes to Reddit. Each change has its own setting (Settings → rif patches → Reduce API calls).
 
 - **Check mail in app** (every 5, 15, 30 or 60 minutes; default 15; rif: 5). How often rif asks Reddit for new messages while you use it. "Check mail outside app" (rif's Notifications settings) is unchanged.
 - **Sync subscriptions hourly** (off by default). rif re-downloads your subscribed subreddits every time you open the sidebar or a feed screen; with this on, it does so at most once an hour. Subscriptions you change in rif update at once; ones changed on another device can take up to an hour to show.
@@ -251,7 +251,7 @@ Cuts requests rif makes to Reddit that you don't see the result of, so rif stays
 - **Load link subreddits on demand** (on). Opening a post from a link no longer loads the subreddit's feed behind it; the ← arrow loads it when you tap it. Has no effect with Dual pane on.
 - **Skip duplicate requests** (on). Skips three repeats: the token refresh and retry after Reddit's permanent "blocked" page (403 HTML, no login challenge) for post and comment lookups, the second load of a profile's details and trophies when a profile opens, and re-fetching a gallery's image list when you reopen the same gallery within 10 minutes.
 
-Page size: rif never sends a page size, so Reddit uses your account's "links per page" (rif's reddit web preferences, 1–100; set it there for fewer, larger pages; it saves when you leave that screen). Checked: with it at 10, the front page, r/pics and r/MojiTesting each returned 10 posts instead of 25. This patch has no setting for it.
+Page size: rif never sends a page size, so Reddit uses your account's "links per page" (rif's reddit web preferences, 1–100; set it there for fewer, larger pages; it saves when you leave that screen). This patch has no setting for it.
 
 How it works: each change is a small hook that calls the extension before rif's own code and falls back to rif's behaviour on any error.
 
