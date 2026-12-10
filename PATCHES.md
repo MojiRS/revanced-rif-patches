@@ -240,3 +240,11 @@ Gives a video you save from rif (the download action) the download time as its d
 No settings.
 
 How it works: rif saves every video except v.redd.it by copying the downloaded bytes unchanged into the gallery's storage, then asks Android to scan the file, which reads the date from the creation time inside the MP4. A hook between the copy and the scan sets that creation time (and the modification time next to it) to now: it finds the `mvhd` box inside the file's `moov` box (which may sit at the end) and overwrites a few bytes in place. The video itself is not re-encoded. A file that isn't an MP4-style video (an image, a GIF, WebM) is left as it is, and on any error the file stays exactly as rif saved it.
+
+## Reduce API calls
+
+Cuts requests rif makes to Reddit that you don't see the result of, so rif stays well within Reddit's limits for third-party apps. Each change has its own setting (Settings → rif patches → Reduce API calls).
+
+- **Check mail in app** (every 15 minutes; rif: 5). How often rif asks Reddit for new messages while you use it. "Check mail outside app" (rif's Notifications settings) is unchanged.
+
+How it works: after a listing loads, rif starts its mail check, which skips itself when the last check was under 5 minutes ago. A hook at that call lets the extension decide first: with 15, 30 or 60 selected it allows the call only when rif's own last-check time (the one the 5-minute rule uses) is that old. The background job ("Check mail outside app") calls the check directly and isn't affected.

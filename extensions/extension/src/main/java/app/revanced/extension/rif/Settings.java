@@ -36,6 +36,7 @@ public final class Settings {
     public static final String KEY_YOUTUBE_CAPTIONS_SHORTS = "YOUTUBE_CAPTIONS_SHORTS";
     public static final String KEY_HIDE_BLOCKED_DISTINGUISHED = "HIDE_BLOCKED_DISTINGUISHED";
     public static final String KEY_RANDNSFW_SIDEBAR = "RANDNSFW_SIDEBAR";
+    public static final String KEY_API_MAIL_CHECK_MINUTES = "API_MAIL_CHECK_MINUTES";
 
     // Not a setting: set once the 1.10.1 videos-follow-images migration has run (see migrate()).
     private static final String KEY_MIGRATED_VIDEOS_FROM_IMAGES = "MIGRATED_INLINE_VIDEOS_FROM_IMAGES";
@@ -235,6 +236,16 @@ public final class Settings {
     /** Show a randnsfw row below Random in the subreddit picker. Off unless turned on. */
     public static boolean randnsfwSidebar() {
         return get(KEY_RANDNSFW_SIDEBAR, false);
+    }
+
+    /** Minutes between in-app mail checks: 5, 15, 30 or 60 (a list setting stored as text; anything else is 15). */
+    public static int apiMailCheckMinutes() {
+        try {
+            SharedPreferences p = prefs();
+            return ApiThrottle.mailMinutes(p == null ? null : p.getString(KEY_API_MAIL_CHECK_MINUTES, null));
+        } catch (Throwable t) {
+            return ApiThrottle.MAIL_DEFAULT_MINUTES;
+        }
     }
 
     /** Long press on an inline image, video or table selects its comment. Off when all three are off (its UI dependency). */

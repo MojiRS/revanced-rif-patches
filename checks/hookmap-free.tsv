@@ -2,6 +2,7 @@
 # Covers our bundle applied alone to the stock APK. Columns: rif method, extension method, count.
 # Rewrite it after an intended hook change and review the diff.
 androidx.preference.SeekBarPreference$a.onProgressChanged:(Landroid/widget/SeekBar;IZ)V	StepSeekBarPreference.snap:(Ljava/lang/Object;Landroid/widget/SeekBar;IZ)I	1
+b5.r0.c7:(Lo0/c;Ljava/util/List;)V	ReduceApiCalls.allowInAppMailCheck:()Z	1
 b5.y0.P:(Ljava/io/InputStream;)V	RedditBlocks.inspect:(Ljava/lang/Object;Ljava/io/InputStream;)Ljava/io/InputStream;	1
 c4.i.p:(Lc4/o;I)V	RandomSubreddit.pickerLabel:(Ljava/lang/String;I)Ljava/lang/String;	1
 c4.i.r:()V	RandomSubreddit.addPickerRow:(Ljava/util/ArrayList;)V	1
