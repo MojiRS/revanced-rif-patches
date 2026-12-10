@@ -27,6 +27,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ThreeRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.WideLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
@@ -132,6 +133,42 @@ private fun Instruction.fragmentAdd(): MethodReference? {
 
 private val GOTOS = setOf(Opcode.GOTO, Opcode.GOTO_16, Opcode.GOTO_32)
 
+private const val USER_FRAGMENT = "Lcom/andrewshu/android/reddit/user/c;"
+private const val GALLERY_THING = "Lcom/andrewshu/android/reddit/browser/redditgallery/GalleryThreadThing;"
+private const val LOADER_MANAGER = "Landroidx/loader/app/a;"
+
+/** The ids put in `const/4` or `const/16` instructions of the method. */
+private fun Method.literals(): Set<Long> = implementation?.instructions?.mapNotNull {
+    if (it.opcode == Opcode.CONST_4 || it.opcode == Opcode.CONST_16) (it as WideLiteralInstruction).wideLiteral else null
+}?.toSet().orEmpty()
+
+// The profile fragment's `()V` that restarts the about (loader 3) and trophies (loader 4) loaders: two calls on
+// the LoaderManager (kept class `androidx.loader.app.a`) and the literals 3 and 4 (free `A8`, Platinum `p8`).
+internal val profileRestartLoadersFingerprint = fingerprint {
+    returns("V")
+    parameters()
+    custom { method, classDef ->
+        classDef.type == USER_FRAGMENT && AccessFlags.PRIVATE.isSet(method.accessFlags) &&
+            method.implementation?.instructions?.count {
+                it.opcode == Opcode.INVOKE_VIRTUAL && ((it as ReferenceInstruction).reference as MethodReference).definingClass == LOADER_MANAGER
+            } == 2 && method.literals().containsAll(listOf(3L, 4L))
+    }
+}
+
+// The gallery task's result callback `(GalleryThreadThing)V` (free `h2.c$a.e0`, Platinum `i2.c$a.e0`): hands a
+// non-null result to the outer LiveData's synthetic `(outer, Object)V` setter. Found by that call.
+internal val galleryResultFingerprint = fingerprint {
+    returns("V")
+    parameters(GALLERY_THING)
+    custom { method, classDef ->
+        method.implementation?.instructions?.any {
+            val ref = (it as? ReferenceInstruction)?.reference as? MethodReference
+            it.opcode == Opcode.INVOKE_STATIC && ref != null && ref.definingClass != classDef.type &&
+                ref.parameterTypes.toList() == listOf(ref.definingClass, "Ljava/lang/Object;") && ref.returnType == "V"
+        } == true
+    }
+}
+
 private const val OKHTTP_RESPONSE = "Lokhttp3/e0;"
 
 /** The rif patches screen's "Reduce API calls" category. */
@@ -201,6 +238,8 @@ val reduceApiCallsPatch = bytecodePatch(
         throttleSubscriptionSync()
         reuseSubredditInfo()
         deferLinkFeed()
+        loadProfilesOnce()
+        cacheGalleries()
     }
 }
 
@@ -463,4 +502,116 @@ private fun Instruction.registersUsed(): List<Int> = when (this) {
     is TwoRegisterInstruction -> listOf(registerA, registerB)
     is OneRegisterInstruction -> listOf(registerA)
     else -> emptyList()
+}
+
+/**
+ * Profile page: when the listing (loader 0) finishes before the about (3) and trophies (4) loaders, rif's
+ * onLoadFinished restarts both ("restartLoader" throws their pending results away and asks again). The restart
+ * method notes when it ran for this fragment; at the onLoadFinished call, the extension says "skip" when that was
+ * under 30 seconds ago. The call is a branch target (the null checks jump to it), so it's replaced by our first
+ * instruction. `v2` is free there (reloaded before it's read).
+ */
+private fun BytecodePatchContext.loadProfilesOnce() {
+    val restart = profileRestartLoadersFingerprint.method
+    val restartRef = restart.let { Triple(it.definingClass, it.name, it.returnType) }
+    val onFinished = proxy(classes.first { it.type == USER_FRAGMENT }).mutableClass.methods.singleOrNull { m ->
+        m.returnType == "V" && m.parameterTypes.size == 2 && m.parameterTypes[1] == "Ljava/util/List;" &&
+            m.implementation?.instructions?.any { insn ->
+                val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference
+                insn.opcode == Opcode.INVOKE_DIRECT && ref != null && ref.definingClass == restartRef.first && ref.name == restartRef.second
+            } == true
+    } ?: throw PatchException("profile listing callback not found in $USER_FRAGMENT")
+    val code = onFinished.implementation!!.instructions.toList()
+    val calls = code.withIndex().filter { (_, insn) ->
+        val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference
+        insn.opcode == Opcode.INVOKE_DIRECT && ref != null && ref.definingClass == restartRef.first && ref.name == restartRef.second
+    }
+    val i = calls.singleOrNull()?.index ?: throw PatchException("expected one restart call in ${onFinished.name}, found ${calls.size}")
+    // The register the result goes to: the first one the code writes after the call, before reading it.
+    val following = code.drop(i + 1)
+    val scratch = following.firstNotNullOfOrNull { insn ->
+        if (insn is OneRegisterInstruction && insn.opcode.setsRegister()) insn.registerA else null
+    } ?: throw PatchException("no register to reuse after the restart call in ${onFinished.name}")
+    val readFirst = following.takeWhile { !(it is OneRegisterInstruction && it.opcode.setsRegister() && it.registerA == scratch) }
+        .any { scratch in it.registersUsed() }
+    if (readFirst || scratch > 15) throw PatchException("register v$scratch is read before it is written after the restart call")
+    val next = onFinished.getInstruction(i + 1)
+    onFinished.replaceInstruction(i, "invoke-static { p0 }, $EXTENSION->skipProfileReload(Ljava/lang/Object;)Z")
+    onFinished.addInstructionsWithLabels(
+        i + 1,
+        """
+            move-result v$scratch
+            if-nez v$scratch, :after
+            invoke-direct { p0 }, ${restartRef.first}->${restartRef.second}()V
+        """,
+        ExternalLabel("after", next),
+    )
+
+    restart.addInstructions(0, "invoke-static { p0 }, $EXTENSION->profileLoadsStarted(Ljava/lang/Object;)V")
+}
+
+/**
+ * Gallery info: the gallery fragment's LiveData asks Reddit for the post each time it's opened. Its `v()` (private
+ * `()V`: `new <task>(this, uri)`, then run) first asks the extension for a result from the last 10 minutes and, when
+ * there is one, delivers it the way the task would (the synthetic setter the task's result callback uses) and
+ * returns. The task's result callback hands each non-null result to the extension to keep. The same parsed object
+ * is shown again; nothing after the parse changes it.
+ */
+private fun BytecodePatchContext.cacheGalleries() {
+    val result = galleryResultFingerprint.method
+    val where = "${result.definingClass}->${result.name}"
+    val code = result.implementation!!.instructions.toList()
+    val setter = code.firstNotNullOf { insn ->
+        val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference
+        if (insn.opcode == Opcode.INVOKE_STATIC && ref != null && ref.definingClass != result.definingClass &&
+            ref.parameterTypes.toList() == listOf(ref.definingClass, "Ljava/lang/Object;") && ref.returnType == "V"
+        ) ref else null
+    }
+    val outer = setter.definingClass
+    val outerField = code.firstNotNullOfOrNull {
+        ((it as? ReferenceInstruction)?.reference as? FieldReference)
+            ?.takeIf { f -> it.opcode == Opcode.IGET_OBJECT && f.type == outer && f.definingClass == result.definingClass }
+    } ?: throw PatchException("outer gallery object field not found in $where")
+
+    val outerClass = classes.firstOrNull { it.type == outer } ?: throw PatchException("$outer not found")
+    val start = proxy(outerClass).mutableClass.methods.singleOrNull { m ->
+        AccessFlags.PRIVATE.isSet(m.accessFlags) && m.returnType == "V" && m.parameterTypes.isEmpty() &&
+            m.implementation?.instructions?.any {
+                it.opcode == Opcode.NEW_INSTANCE && ((it as ReferenceInstruction).reference as TypeReference).type == result.definingClass
+            } == true
+    } ?: throw PatchException("gallery start method not found in $outer")
+    val idField = start.implementation!!.instructions.firstNotNullOfOrNull {
+        ((it as? ReferenceInstruction)?.reference as? FieldReference)
+            ?.takeIf { f -> it.opcode == Opcode.IGET_OBJECT && f.type == "Ljava/lang/String;" && f.definingClass == outer }
+    } ?: throw PatchException("gallery id field not found in $outer->${start.name}")
+    // v() has 3 registers: v0 and v1 are locals, p0 = v2.
+    if (start.implementation!!.registerCount - 1 < 2) throw PatchException("$outer->${start.name} has no free v0/v1")
+
+    val originalFirst = start.getInstruction(0)
+    start.addInstructionsWithLabels(
+        0,
+        """
+            iget-object v0, p0, ${idField.definingClass}->${idField.name}:Ljava/lang/String;
+            invoke-static { v0 }, $EXTENSION->cachedGallery(Ljava/lang/String;)Ljava/lang/Object;
+            move-result-object v0
+            if-eqz v0, :load
+            invoke-static { p0, v0 }, ${setter.definingClass}->${setter.name}(${setter.definingClass}Ljava/lang/Object;)V
+            return-void
+            :load
+            nop
+        """,
+    )
+
+    // The result callback has 3 registers (v0 local, p0 = v1, p1 = v2).
+    if (result.implementation!!.registerCount - 2 < 1) throw PatchException("$where has no free v0")
+    proxy(classes.first { it.type == result.definingClass }).mutableClass.methods.first {
+        it.name == result.name && it.parameterTypes == result.parameterTypes
+    }.addInstructions(
+        0,
+        """
+            iget-object v0, p0, ${outerField.definingClass}->${outerField.name}:$outer
+            iget-object v0, v0, ${idField.definingClass}->${idField.name}:Ljava/lang/String;
+            invoke-static { v0, p1 }, $EXTENSION->galleryLoaded(Ljava/lang/String;Ljava/lang/Object;)V
+        """,
+    )
 }

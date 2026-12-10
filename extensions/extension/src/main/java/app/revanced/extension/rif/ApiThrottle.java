@@ -48,6 +48,15 @@ final class ApiThrottle {
         return age >= 0 && age < ttlMs;
     }
 
+    static final long PROFILE_WINDOW_MS = 30_000L;
+    static final long GALLERY_TTL_MS = 10L * 60_000L;
+    static final int GALLERY_CAP = 20;
+
+    /** Whether a profile's about/trophies loads were started at {@code startedAt} (null: never), less than 30 s before {@code now}. */
+    static boolean profileLoadsRunning(Long startedAt, long now) {
+        return isFresh(startedAt, now, PROFILE_WINDOW_MS);
+    }
+
     /**
      * Whether the in-app mail check may run. At 5 minutes or less rif's own gate in
      * CheckMailService.k() applies, so we let it through. Otherwise the last check (rif's stamp,

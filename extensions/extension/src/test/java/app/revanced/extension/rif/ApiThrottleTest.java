@@ -118,4 +118,12 @@ public class ApiThrottleTest {
         assertFalse(ApiThrottle.isFresh(0L, 31 * MIN, ttl));
         assertFalse(ApiThrottle.isFresh(10 * MIN, 5 * MIN, ttl)); // clock went back: not fresh
     }
+
+    @Test
+    public void profileLoadsCountAsRunningForThirtySeconds() {
+        assertFalse(ApiThrottle.profileLoadsRunning(null, 1000));
+        assertTrue(ApiThrottle.profileLoadsRunning(0L, 29_999));
+        assertFalse(ApiThrottle.profileLoadsRunning(0L, 30_000));
+        assertFalse(ApiThrottle.profileLoadsRunning(5000L, 1000)); // clock went back
+    }
 }

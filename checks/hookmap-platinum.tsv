@@ -40,6 +40,8 @@ com.andrewshu.android.reddit.things.objects.ThreadThing.d:(Landroid/text/Spannab
 com.andrewshu.android.reddit.user.c$c.a:(Landroid/view/MenuItem;)Z	PostToProfile.profileMenuItem:(Landroid/app/Activity;Landroid/view/MenuItem;)Z	1
 com.andrewshu.android.reddit.user.c$c.d:(Landroid/view/Menu;)V	PostToProfile.profileMenu:(Landroid/view/Menu;Landroid/app/Activity;)V	1
 com.andrewshu.android.reddit.user.c$c.d:(Landroid/view/Menu;)V	PostToProfile.profileOwn:(Z)V	1
+com.andrewshu.android.reddit.user.c.R6:(Lo0/c;Ljava/util/List;)V	ReduceApiCalls.skipProfileReload:(Ljava/lang/Object;)Z	1
+com.andrewshu.android.reddit.user.c.p8:()V	ReduceApiCalls.profileLoadsStarted:(Ljava/lang/Object;)V	1
 com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.LegacyYouTubePlayerView.setCustomPlayerUi:(Landroid/view/View;)V	YouTubePlayerControls.onPlayerUi:(Landroid/view/ViewGroup;Landroid/view/View;)V	1
 d.c.d:(Landroid/content/Context;Ljava/lang/String;)Landroid/content/Intent;	ImageHosting.pickerIntent:(Landroid/content/Intent;)Landroid/content/Intent;	1
 d4.f.Y2:(Landroid/view/View;Landroid/os/Bundle;)V	ReduceApiCalls.allowSubscriptionSync:(Z)Z	1
@@ -54,6 +56,8 @@ f5.n.S6:(Lo0/c;)V	RedditBlocks.handle:(Ljava/lang/Object;Landroid/content/Contex
 f5.u.C:(Landroid/widget/TextView;Landroid/view/View;)V	Polls.bind:(Landroid/widget/TextView;)V	1
 f5.u.o:(Lf5/z;Lcom/andrewshu/android/reddit/things/objects/ThreadThing;)V	InlineImages.attach:(Landroid/widget/TextView;)V	1
 i2.c$a.d0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/browser/redditgallery/GalleryThreadThing;	GalleryRepair.repairGallery:(Ljava/io/InputStream;)Ljava/io/InputStream;	1
+i2.c$a.e0:(Lcom/andrewshu/android/reddit/browser/redditgallery/GalleryThreadThing;)V	ReduceApiCalls.galleryLoaded:(Ljava/lang/String;Ljava/lang/Object;)V	1
+i2.c.v:()V	ReduceApiCalls.cachedGallery:(Ljava/lang/String;)Ljava/lang/Object;	1
 i3.c.H:([Ljava/lang/Void;)Ljava/lang/Object;	RandomSubreddit.resolve:(Landroid/net/Uri;)Landroid/net/Uri;	1
 i3.c.H:([Ljava/lang/Void;)Ljava/lang/Object;	ShareLinks.holdRequest:(Landroid/net/Uri;)Z	1
 i3.c.Y:(Lokhttp3/e0;Lokhttp3/f0;ZLjava/lang/String;)Ljava/lang/Object;	RedditBlocks.noteRequest:(Z)V	1

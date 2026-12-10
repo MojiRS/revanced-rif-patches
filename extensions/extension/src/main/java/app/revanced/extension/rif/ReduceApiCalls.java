@@ -6,7 +6,10 @@ import android.content.SharedPreferences;
 import android.os.SystemClock;
 import android.util.Log;
 
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -106,6 +109,93 @@ public final class ReduceApiCalls {
             ABOUT_LOADED.put(name.toLowerCase(Locale.ROOT), SystemClock.elapsedRealtime());
         } catch (Throwable t) {
             Log.w(TAG, "about stamp failed", t);
+        }
+    }
+
+    // ---- Profile: about and trophies loaded twice (user.c.A8 / p8, and the listing's onLoadFinished) ----
+
+    private static final WeakHashMap<Object, Long> PROFILE_STARTED = new WeakHashMap<>();
+
+    /** Called at the top of the profile fragment's "restart the about and trophies loaders". */
+    public static void profileLoadsStarted(Object fragment) {
+        try {
+            if (fragment == null) return;
+            synchronized (PROFILE_STARTED) {
+                PROFILE_STARTED.put(fragment, SystemClock.elapsedRealtime());
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "profile stamp failed", t);
+        }
+    }
+
+    /**
+     * True when the listing's onLoadFinished should not restart the about and trophies loaders because they were
+     * started for this fragment less than 30 seconds ago and are still on their way. (Restarting drops what they were
+     * about to deliver and asks Reddit again.) Opening the profile and refreshing don't go through here.
+     */
+    public static boolean skipProfileReload(Object fragment) {
+        try {
+            if (fragment == null || !Settings.apiSkipDuplicates()) return false;
+            Long at;
+            synchronized (PROFILE_STARTED) {
+                at = PROFILE_STARTED.get(fragment);
+            }
+            return ApiThrottle.profileLoadsRunning(at, SystemClock.elapsedRealtime());
+        } catch (Throwable t) {
+            Log.w(TAG, "profile reload check failed", t);
+            return false;
+        }
+    }
+
+    // ---- Gallery info (h2.c.v / i2.c.v starts the load; the task's result callback delivers it) ----
+
+    private static final class CachedGallery {
+        final Object thing;
+        final long at;
+
+        CachedGallery(Object thing, long at) {
+            this.thing = thing;
+            this.at = at;
+        }
+    }
+
+    // Access-ordered, at most 20 galleries.
+    private static final LinkedHashMap<String, CachedGallery> GALLERIES =
+            new LinkedHashMap<String, CachedGallery>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CachedGallery> eldest) {
+                    return size() > ApiThrottle.GALLERY_CAP;
+                }
+            };
+
+    /** The gallery loaded for this post id less than 10 minutes ago (rif's own parsed object), or null: then rif loads it. */
+    public static Object cachedGallery(String id) {
+        try {
+            if (id == null || !Settings.apiSkipDuplicates()) return null;
+            synchronized (GALLERIES) {
+                CachedGallery c = GALLERIES.get(id);
+                if (c == null) return null;
+                if (!ApiThrottle.isFresh(c.at, SystemClock.elapsedRealtime(), ApiThrottle.GALLERY_TTL_MS)) {
+                    GALLERIES.remove(id);
+                    return null;
+                }
+                return c.thing;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "gallery cache read failed", t);
+            return null;
+        }
+    }
+
+    /** Called with the gallery a load delivered (null when it failed: not kept). rif has already rejected incomplete ones. */
+    public static void galleryLoaded(String id, Object thing) {
+        try {
+            if (id == null || thing == null || !Settings.apiSkipDuplicates()) return;
+            synchronized (GALLERIES) {
+                GALLERIES.put(id, new CachedGallery(thing, SystemClock.elapsedRealtime()));
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "gallery cache write failed", t);
         }
     }
 
