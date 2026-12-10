@@ -74,6 +74,9 @@ public final class ShareLinks {
     private static final Set<String> IN_FLIGHT = new HashSet<>();
     /** While set, the router lets this link through untouched (rif's old behaviour). */
     private static volatile String bypass;
+    /** The placeholder's listing request still to be held (I-74 B4); null once claimed or stale. */
+    private static volatile ShareHold pending;
+    private static final Object PENDING_LOCK = new Object();
 
     private ShareLinks() {}
 
@@ -248,7 +251,13 @@ public final class ShareLinks {
             shown.setData(Uri.parse("https://www.reddit.com/r/" + Uri.parse(url).getPathSegments().get(1)));
             activity.setIntent(shown);
 
-            final Placeholder whenResumed = new Placeholder(activity, intent);
+            final ShareHold hold = new ShareHold(Uri.parse(url).getPathSegments().get(1), nowMs());
+            synchronized (PENDING_LOCK) {
+                ShareHold older = pending;
+                pending = hold;
+                if (older != null) older.release(false); // never claimed: nothing waits on it
+            }
+            final Placeholder whenResumed = new Placeholder(activity, intent, hold);
             final long deadline = System.nanoTime() + DEADLINE_MS * 1_000_000L;
             EXECUTOR.execute(() -> {
                 String resolved = null;
@@ -268,6 +277,43 @@ public final class ShareLinks {
         } catch (Throwable t) {
             Log.w(TAG, "interceptIntent failed", t);
             return false;
+        }
+    }
+
+    private static long nowMs() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
+    /**
+     * Called first in rif's request background step (Fix share links' hook), on the request's
+     * worker thread, with the request URI. True means "skip this request": the caller returns
+     * null. The placeholder's own first listing request (r/&lt;sub&gt;, then its about.json) is
+     * wasted, since the placeholder is replaced when the link resolves, so it waits here until
+     * the placeholder is destroyed (true) or the user stays in it (false: load normally, as
+     * without the hold). The skipped result reaches a destroyed fragment, so no error toast.
+     */
+    public static boolean holdRequest(Uri uri) {
+        try {
+            ShareHold h = pending;
+            if (h == null || uri == null) return false;
+            if (Looper.myLooper() == Looper.getMainLooper()) return false;
+            long now = nowMs();
+            if (!h.isClaimable(now)) {
+                clearPending(h);
+                return false;
+            }
+            if (!h.tryClaim(now, uri.getHost(), uri.getPath())) return false;
+            clearPending(h);
+            return h.await(ShareHold.HOLD_CAP_MS);
+        } catch (Throwable t) {
+            Log.w(TAG, "holdRequest failed", t);
+            return false;
+        }
+    }
+
+    private static void clearPending(ShareHold h) {
+        synchronized (PENDING_LOCK) {
+            if (pending == h) pending = null;
         }
     }
 
@@ -319,6 +365,10 @@ public final class ShareLinks {
      * own recreate): then the next MainActivity is adopted. The wait is capped by DEADLINE_MS (then
      * the original link opens as rif would have), and nothing happens if the user has navigated in
      * the placeholder meanwhile (its back stack grew). A process death loses the link (accepted).
+     *
+     * It also owns the {@link ShareHold} on the placeholder's own listing request: released with
+     * "skip" when the placeholder is destroyed for good (relaunched, Back, finished), without it when
+     * the user stays (navigated, never adopted after a config change, or the destroy is late).
      */
     private static final class Placeholder implements Application.ActivityLifecycleCallbacks {
         private Activity activity; // null while waiting for the recreated instance
@@ -328,6 +378,8 @@ public final class ShareLinks {
         private boolean resumed;
         private boolean answered;
         private boolean stopped;
+        private boolean relaunched; // stopped, but still listening for the destroy
+        private final ShareHold hold;
         private String target;
         private int baseline = -1;
 
@@ -336,12 +388,19 @@ public final class ShareLinks {
             if (activity != null && !stopped) baseline = backStackCount(activity);
         };
         private final Runnable onNotAdopted = () -> {
-            if (activity == null) stop();
+            if (activity == null) stop(false);
         };
 
-        Placeholder(Activity activity, Intent original) {
+        private final Runnable onRelaunchTimeout;
+
+        Placeholder(Activity activity, Intent original, ShareHold hold) {
+            this.hold = hold;
             this.activity = activity;
             this.app = activity.getApplication();
+            this.onRelaunchTimeout = () -> {
+                this.app.unregisterActivityLifecycleCallbacks(this);
+                this.hold.release(false);
+            };
             this.activityClass = activity.getClass();
             this.original = original;
             app.registerActivityLifecycleCallbacks(this);
@@ -357,7 +416,7 @@ public final class ShareLinks {
             target = resolved;
             if (activity == null) return; // the adopted instance continues
             if (activity.isFinishing() || activity.isDestroyed()) {
-                stop();
+                stop(true);
                 return;
             }
             if (resumed) go();
@@ -365,18 +424,32 @@ public final class ShareLinks {
 
         private void go() {
             Activity a = activity;
-            stop();
-            if (baseline >= 0 && backStackCount(a) > baseline) return; // the user is browsing
+            if (baseline >= 0 && backStackCount(a) > baseline) { // the user is browsing
+                stop(false);
+                return;
+            }
+            // Keep listening: the destroy of this activity releases the held listing request,
+            // which is dropped (the placeholder is replaced). onRelaunchTimeout is the backstop.
+            stopped = true;
+            relaunched = true;
+            cancelTimers();
+            MAIN.postDelayed(onRelaunchTimeout, ShareHold.HOLD_CAP_MS);
             relaunch(a, original, target);
         }
 
-        private void stop() {
-            if (stopped) return;
-            stopped = true;
+        private void cancelTimers() {
             MAIN.removeCallbacks(onDeadline);
             MAIN.removeCallbacks(onBaseline);
             MAIN.removeCallbacks(onNotAdopted);
+        }
+
+        /** Ends the placeholder; [skipHeld]: the held listing request is dropped, else it loads. */
+        private void stop(boolean skipHeld) {
+            if (stopped) return;
+            stopped = true;
+            cancelTimers();
             app.unregisterActivityLifecycleCallbacks(this);
+            hold.release(skipHeld);
         }
 
         @Override public void onActivityResumed(Activity a) {
@@ -390,6 +463,13 @@ public final class ShareLinks {
         }
 
         @Override public void onActivityDestroyed(Activity a) {
+            if (relaunched) {
+                if (a != activity) return;
+                MAIN.removeCallbacks(onRelaunchTimeout);
+                app.unregisterActivityLifecycleCallbacks(this);
+                hold.release(true);
+                return;
+            }
             if (stopped || a != activity) return;
             if (a.isChangingConfigurations()) {
                 // Keep waiting: the next MainActivity (restored from saved state) takes over.
@@ -397,7 +477,7 @@ public final class ShareLinks {
                 resumed = false;
                 MAIN.postDelayed(onNotAdopted, ADOPT_MS);
             } else {
-                stop();
+                stop(true);
             }
         }
 
