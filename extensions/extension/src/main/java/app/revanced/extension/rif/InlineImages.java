@@ -1183,7 +1183,7 @@ public final class InlineImages {
                 sp.setSpan(span, sp.getSpanStart(span), sp.getSpanEnd(span), sp.getSpanFlags(span));
             }
             // Inline tables take the same width.
-            if (InlineTables.fit(sp, avail)) changed = true;
+            if (InlineTables.fit(tv, sp, avail)) changed = true;
             if (changed) {
                 tv.requestLayout();
                 tv.invalidate();

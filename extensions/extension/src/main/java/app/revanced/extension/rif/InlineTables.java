@@ -254,14 +254,35 @@ public final class InlineTables {
      * Gives [text]'s tables [avail] px to lay out in; true if any changed size (their range is
      * re-set, so the TextView re-flows it).
      */
-    static boolean fit(Spannable text, int avail) {
+    static boolean fit(TextView tv, Spannable text, int avail) {
         boolean changed = false;
+        // A body inside rif's body frame can scroll its tables sideways; any other TextView showing
+        // the same (shared) spans, such as a feed card's preview, can't, so it gets the shrink layout.
+        boolean marked = false;
+        if (isBodyFrame(tv.getParent()) && !scrollHost(text)) {
+            text.setSpan(new ScrollHost(), 0, text.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+            marked = true;
+        }
         for (TableSpan span : text.getSpans(0, text.length(), TableSpan.class)) {
-            if (!span.setAvailable(avail)) continue;
+            if (!span.setAvailable(avail) && !marked) continue;
             changed = true;
             text.setSpan(span, text.getSpanStart(span), text.getSpanEnd(span), text.getSpanFlags(span));
         }
         return changed;
+    }
+
+    /** Marks a text that is shown in a view whose tables can scroll sideways (a span, so it travels with the text). */
+    private static final class ScrollHost {}
+
+    private static final String BODY_FRAME = "TextSelectionDelayFrameLayout";
+
+    private static boolean isBodyFrame(ViewParent parent) {
+        return parent != null && parent.getClass().getName().endsWith(BODY_FRAME);
+    }
+
+    /** True if [text] is the text of a view that can scroll its tables. */
+    private static boolean scrollHost(CharSequence text) {
+        return text instanceof Spanned && ((Spanned) text).getSpans(0, text.length(), ScrollHost.class).length > 0;
     }
 
     /** Where the last touch on [tv] fell in [span]'s table (x, y from its top left), or null. */
@@ -315,7 +336,7 @@ public final class InlineTables {
                 // A tap on text next to the table that resolved to this span: not ours.
                 if (at == null) return;
                 tv.cancelPendingInputEvents(); // drop the queued comment-select click
-                URLSpan link = table.linkAt(at[0] + table.scrollOffset(), at[1]);
+                URLSpan link = table.linkAt(text, at[0] + table.scrollOffset(text), at[1]);
                 (link != null ? link : popout).onClick(tv);
             } catch (Throwable t) {
                 Log.w(TAG, "table tap failed", t);
@@ -637,11 +658,14 @@ public final class InlineTables {
         private final Map<URLSpan, URLSpan> linkOf = new IdentityHashMap<>();
 
         private int avail;
-        private volatile Built built;
+        // The table laid out for the views that scroll it (the body) and for those that can't (the
+        // feed preview): the span is shared, so both are kept. The latter is also the layout when
+        // the setting is off.
+        private volatile Built scrollBuilt;
+        private volatile Built shrinkBuilt;
         // How far a wide table is scrolled sideways (px). Lives with the span, which rif's cached
         // body shares between its TextViews, so it survives the comment scrolling off and back.
         private volatile int scrollX;
-        private boolean builtScroll;
         private int builtAvail;
         private float builtSize;
         private int builtColor;
@@ -696,9 +720,9 @@ public final class InlineTables {
             return true;
         }
 
-        /** How far the table can scroll (0: it fits, or wide tables don't scroll). */
+        /** How far the table can scroll in a view that scrolls it (0: it fits, or wide tables don't scroll). */
         int maxScroll() {
-            Built b = built;
+            Built b = scrollBuilt;
             return b != null && b.scrolling ? Math.max(0, b.width - b.visible) : 0;
         }
 
@@ -707,24 +731,34 @@ public final class InlineTables {
             return Math.min(scrollX, maxScroll());
         }
 
+        /** The scroll position as drawn in the view showing [text]: 0 where the table doesn't scroll. */
+        int scrollOffset(CharSequence text) {
+            return useScroll(text) ? scrollOffset() : 0;
+        }
+
+        /** True if the view showing [text] lays its tables out for scrolling. */
+        private static boolean useScroll(CharSequence text) {
+            return Settings.inlineTablesScroll() && scrollHost(text);
+        }
+
         void scrollTo(int x) {
             scrollX = Math.max(0, Math.min(x, maxScroll()));
         }
 
-        /** Height and visible width of the table as last built (0 before). */
+        /** Height and visible width of the table in a view that scrolls it, as last built (0 before). */
         int boxHeight() {
-            Built b = built;
+            Built b = scrollBuilt;
             return b == null ? 0 : b.height;
         }
 
         int visibleWidth() {
-            Built b = built;
+            Built b = scrollBuilt;
             return b == null ? 0 : b.visible;
         }
 
-        /** The body link under (x, y) of the table, or null if that isn't on a link. */
-        synchronized URLSpan linkAt(float x, float y) {
-            Built b = built;
+        /** The body link under (x, y) of the table as laid out for the view showing [text], or null. */
+        synchronized URLSpan linkAt(CharSequence host, float x, float y) {
+            Built b = useScroll(host) ? scrollBuilt : shrinkBuilt;
             if (b == null) return null;
             int r = indexOf(b.rowY, y);
             int c = indexOf(b.colX, x);
@@ -752,7 +786,7 @@ public final class InlineTables {
 
         @Override
         public int getSize(Paint paint, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
-            Built b = build(paint);
+            Built b = build(paint, text);
             if (fm != null) {
                 // The table sits on the baseline and reaches up (like an inline image); the break
                 // before it gives the gap above.
@@ -768,7 +802,7 @@ public final class InlineTables {
         @Override
         public void draw(Canvas canvas, CharSequence text, int start, int end, float x, int top, int y,
                          int bottom, Paint paint) {
-            Built b = build(paint);
+            Built b = build(paint, text);
             float oy = y - b.height;
             drawX = x;
             drawY = oy;
@@ -842,16 +876,25 @@ public final class InlineTables {
         }
 
         /** The laid-out table for [paint]'s text size, colours and the current width. */
-        private synchronized Built build(Paint paint) {
+        private synchronized Built build(Paint paint, CharSequence host) {
             float size = paint.getTextSize();
             int color = paint.getColor();
             int link = linkColor(paint);
             Typeface face = paint.getTypeface();
-            boolean scroll = Settings.inlineTablesScroll();
-            if (built != null && builtAvail == avail && builtSize == size && builtColor == color
-                    && builtLink == link && builtFace == face && builtScroll == scroll) {
-                return built;
+            // Scrolling layout only in a view that can scroll (the body), with the setting on.
+            boolean scroll = useScroll(host);
+            if (builtAvail != avail || builtSize != size || builtColor != color
+                    || builtLink != link || builtFace != face) {
+                scrollBuilt = null;
+                shrinkBuilt = null;
+                builtAvail = avail;
+                builtSize = size;
+                builtColor = color;
+                builtLink = link;
+                builtFace = face;
             }
+            Built cached = scroll ? scrollBuilt : shrinkBuilt;
+            if (cached != null) return cached;
             TextPaint tp = new TextPaint(paint);
             tp.linkColor = link;
             float d = Resources.getSystem().getDisplayMetrics().density;
@@ -912,17 +955,16 @@ public final class InlineTables {
             int visible = Math.min(width, avail);
             int fade = Math.round(Math.min(FADE_DP * d, visible));
             boolean over = width > visible;
-            built = new Built(width, visible, rowY[rows.size()] + bw, colX, rowY, layouts, bw,
+            Built b = new Built(width, visible, rowY[rows.size()] + bw, colX, rowY, layouts, bw,
                     padX, padY, border, scroll, fade,
                     over ? fadePaint(visible, visible - fade) : null, over ? fadePaint(0, fade) : null);
-            scrollX = scroll ? TableModel.clampScroll(scrollX, width, visible) : 0;
-            builtScroll = scroll;
-            builtAvail = avail;
-            builtSize = size;
-            builtColor = color;
-            builtLink = link;
-            builtFace = face;
-            return built;
+            if (scroll) {
+                scrollBuilt = b;
+                scrollX = TableModel.clampScroll(scrollX, width, visible);
+            } else {
+                shrinkBuilt = b;
+            }
+            return b;
         }
 
         /**
