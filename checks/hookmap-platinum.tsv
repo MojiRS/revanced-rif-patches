@@ -41,6 +41,7 @@ com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.LegacyYouTubeP
 d.c.d:(Landroid/content/Context;Ljava/lang/String;)Landroid/content/Intent;	ImageHosting.pickerIntent:(Landroid/content/Intent;)Landroid/content/Intent;	1
 d4.i.V:(Ld4/o;I)V	RandomSubreddit.pickerLabel:(Ljava/lang/String;I)Ljava/lang/String;	1
 d4.i.X:()V	RandomSubreddit.addPickerRow:(Ljava/util/ArrayList;)V	1
+d4.n.i0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/things/objects/RedditThing;	CommentMedia.aboutStream:(Ljava/io/InputStream;)Ljava/io/InputStream;	1
 f5.g.p:(Lf5/h;Lcom/andrewshu/android/reddit/things/objects/ThreadThing;Lc5/r0;)V	InlineImages.attach:(Landroid/widget/TextView;)V	1
 f5.n.S6:(Lo0/c;)V	RedditBlocks.handle:(Ljava/lang/Object;Landroid/content/Context;)Z	1
 f5.u.C:(Landroid/widget/TextView;Landroid/view/View;)V	Polls.bind:(Landroid/widget/TextView;)V	1
@@ -59,6 +60,7 @@ l3.b.H:([Ljava/lang/Void;)Ljava/lang/String;	ImageHosting.upload:(Ljava/lang/Obj
 m3.g.q:(Ljava/lang/String;Ljava/lang/String;Lo3/d;Ljava/lang/String;Ljava/lang/String;ZLt1/f;Landroidx/fragment/app/FragmentManager;Landroid/content/Context;Lv1/b;)V	ShareLinks.intercept:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Object;Ljava/lang/Object;Landroid/content/Context;Ljava/lang/Object;)Z	1
 o2.i0.I:(Lo2/i0$a;)V	BrokenLinks.repair:(Landroid/text/Spannable;)V	1
 o2.o.h:(Lo2/m;Lcom/andrewshu/android/reddit/things/objects/CommentThing;Landroidx/fragment/app/Fragment;)V	InlineImages.attach:(Landroid/widget/TextView;)V	1
+o2.r.b0:(Ljava/io/InputStream;)Ljava/util/List;	Polls.threadStream:(Ljava/io/InputStream;)Ljava/io/InputStream;	1
 o2.r.k0:(Lcom/andrewshu/android/reddit/things/objects/Thing;)Z	BlockedComments.hide:(ZLjava/lang/String;)Z	1
 p5.h.a:(Landroid/graphics/Bitmap;Landroid/net/Uri;)Landroid/graphics/Bitmap;	ImageHosting.isVideo:(Landroid/net/Uri;)Z	1
 p5.h.d:(Landroid/net/Uri;II)Landroid/graphics/Bitmap;	ImageHosting.videoPreview:(Landroid/net/Uri;II)Landroid/graphics/Bitmap;	1

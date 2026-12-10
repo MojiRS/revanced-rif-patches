@@ -199,6 +199,22 @@ internal val opSelftextBindFingerprint = fingerprint {
     }
 }
 
+// The thread loader's response parser (free n2.r.b0, Platinum o2.r.b0): (InputStream) -> List of
+// the /comments reply, listing 0 = the post. Matched by shape: the only (InputStream)->List method
+// that builds a CommentSectionHeaderDummyThing (the other builder, n2.j.b6, takes no stream). Polls
+// reads the post's poll_data from this reply (Polls.threadStream) instead of fetching it again.
+internal val threadParserFingerprint = fingerprint {
+    returns("Ljava/util/List;")
+    parameters("Ljava/io/InputStream;")
+    custom { method, _ ->
+        method.implementation?.instructions?.any {
+            it.opcode == Opcode.NEW_INSTANCE &&
+                (it as? ReferenceInstruction)?.reference?.toString() ==
+                "Lcom/andrewshu/android/reddit/things/objects/CommentSectionHeaderDummyThing;"
+        } == true
+    }
+}
+
 // androidx SeekBarPreference's SeekBar listener (an inner class). Its seekBarIncrement
 // only sets the arrow-key step, so a drag moves in steps of 1; snapping here (for our
 // StepSeekBarPreference only) makes the long-press delay slider move in 50 ms steps.
@@ -323,6 +339,17 @@ val inlineCommentImagesPatch = bytecodePatch(
         }.addInstructions(
             0,
             "invoke-static { p1 }, $POLLS_EXTENSION->bind(Landroid/widget/TextView;)V",
+        )
+
+        // Polls also read poll_data from rif's own thread reply: the parser's stream (p1, v5 of 6
+        // registers) is wrapped at entry, so no scratch register is needed. Our own fetch stays as
+        // the fallback when the reply wasn't seen (cached bind, parse miss).
+        threadParserFingerprint.method.addInstructions(
+            0,
+            """
+                invoke-static { p1 }, $POLLS_EXTENSION->threadStream(Ljava/io/InputStream;)Ljava/io/InputStream;
+                move-result-object p1
+            """,
         )
 
         // Polls fetch the post's JSON with rif's user agent: Polls.rifUserAgent() is a stub

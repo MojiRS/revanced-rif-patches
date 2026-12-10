@@ -701,6 +701,8 @@ public final class CommentMedia {
         final boolean post;
         /** For {@link #post}: the Submit screen's activity, whose progress overlay shows the progress text. */
         final WeakReference<Activity> activity;
+        /** True while the first tap waits for the sub's rules ({@link #awaitRules}); taps are ignored then. */
+        boolean checking;
 
         Dialog(EditText editor, TextView progress, String sub, String edit, boolean post, Activity activity) {
             this.editor = new WeakReference<>(editor);
@@ -800,7 +802,6 @@ public final class CommentMedia {
             }
             Activity activity = activityOf(ctx);
             if (activity == null) return;
-            Context pkgCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
             int linkId = id(ctx, "insert_link_button", "id");
             View link = linkId != 0 ? bar.findViewById(linkId) : null;
             if (link == null || !(link.getParent() instanceof ViewGroup)) return;
@@ -809,8 +810,9 @@ public final class CommentMedia {
             ImageButton button = makeButton(ctx, bar, link);
             if (button == null) return;
             TextView progress = addProgressView(ctx, bar);
+            // The sub's media rules aren't fetched here: rif's own about.json (aboutStream) usually has
+            // them already, else the first tap on the button asks (awaitRules).
             attach(new Dialog(editor, progress, sub, edit, false, activity), button, row, link);
-            fetchRules(pkgCtx, sub);
         } catch (Throwable t) {
             Log.w(TAG, "reply dialog hook failed", t);
         }
@@ -986,9 +988,18 @@ public final class CommentMedia {
     }
 
     private static void onButton(Dialog dialog, View button) {
+        if (dialog.checking) return;
         long now = System.currentTimeMillis();
         if (now - lastTapMs < 1000) return;
         lastTapMs = now;
+        proceed(dialog, button, false);
+    }
+
+    /**
+     * What a tap on the image button does: a toast when the comment can't take an image, a short
+     * wait for the sub's rules when they aren't known yet ({@code waited} false), else the picker.
+     */
+    private static void proceed(Dialog dialog, View button, boolean waited) {
         EditText editor = dialog.editor.get();
         Context ctx = button.getContext();
         if (editor == null) return;
@@ -999,6 +1010,10 @@ public final class CommentMedia {
             }
             if (keepsOwn(dialog, editor.getText().toString())) {
                 toast(ONE_ONLY_EDIT);
+                return;
+            }
+            if (!waited && needsRules(dialog.sub)) {
+                awaitRules(dialog, button);
                 return;
             }
             List<String> rules = rulesFor(dialog.sub);
@@ -1016,6 +1031,55 @@ public final class CommentMedia {
         if (old != null) tx.remove(old);
         tx.add(new PickerFragment(), PickerFragment.TAG);
         tx.commitAllowingStateLoss();
+    }
+
+    /** How long the first tap on the image button waits for a sub's rules before it opens the picker anyway. */
+    static final long RULES_WAIT_MS = 2000;
+
+    /**
+     * The first tap on a reply dialog's image button for a sub whose rules aren't known (rif's own
+     * about.json didn't pass by: the thread was opened from the front page, a link, ...): shows
+     * "Checking community" in the send row and disables the button, asks for the rules (joining a
+     * fetch already running) and waits up to {@link #RULES_WAIT_MS}; then the tap goes on as it
+     * would have: the "no images" toast or the picker. Silent if the dialog went away meanwhile.
+     */
+    private static void awaitRules(final Dialog dialog, final View button) {
+        final Context ctx = button.getContext();
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        final float alpha = button.getAlpha();
+        dialog.checking = true;
+        current = new WeakReference<>(dialog);
+        button.setEnabled(false);
+        button.setAlpha(0.4f);
+        TextView label = dialog.progressView();
+        if (label != null) {
+            label.setText("Checking community");
+            label.setVisibility(View.VISIBLE);
+        }
+        final java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        final Runnable finish = new Runnable() {
+            @Override
+            public void run() {
+                if (!done.compareAndSet(false, true)) return;
+                try {
+                    dialog.checking = false;
+                    button.setEnabled(true);
+                    button.setAlpha(alpha);
+                    TextView tv = dialog.progressView();
+                    if (tv != null) tv.setVisibility(View.GONE);
+                    Activity activity = activityOf(button.getContext());
+                    if (activity == null || activity.isFinishing() || !button.isAttachedToWindow()
+                            || dialog.editor.get() == null || current.get() != dialog) {
+                        return;
+                    }
+                    proceed(dialog, button, true);
+                } catch (Throwable t) {
+                    Log.w(TAG, "rules wait failed", t);
+                }
+            }
+        };
+        fetchRules(app, dialog.sub, finish);
+        MAIN.postDelayed(finish, RULES_WAIT_MS);
     }
 
     private static boolean hasKnownMarker(Context ctx, String text) {
@@ -1267,9 +1331,13 @@ public final class CommentMedia {
 
     private static final Map<String, Rules> RULES = new HashMap<>();
     private static final Set<String> FETCHING = new HashSet<>();
+    /** Per sub: what to run (on the main thread) when its rules are known or the fetch ended; guarded by RULES. */
+    private static final Map<String, List<Runnable>> WAITERS = new HashMap<>();
+    /** The most of rif's about.json reply that {@link #aboutStream} holds (a sidebar can be big). */
+    private static final int ABOUT_MAX_BYTES = 2 * 1024 * 1024;
 
     /** The allowed media types of a sub if known; null (allow) when unknown, failed or a profile. */
-    private static List<String> rulesFor(String sub) {
+    static List<String> rulesFor(String sub) {
         if (sub == null || sub.length() == 0 || isProfileSub(sub)) return null;
         synchronized (RULES) {
             Rules r = RULES.get(sub.toLowerCase(java.util.Locale.ROOT));
@@ -1277,12 +1345,100 @@ public final class CommentMedia {
         }
     }
 
-    /** Looks up a sub's comment media rules off the main thread, once per sub per process. */
-    private static void fetchRules(final Context ctx, final String sub) {
-        if (sub == null || sub.length() == 0 || isProfileSub(sub) || !sub.matches("[A-Za-z0-9_]+")) return;
+    /** A sub name the rules request can be made for (not a profile, no odd characters). */
+    private static boolean rulesNameOk(String sub) {
+        return sub != null && sub.length() != 0 && !isProfileSub(sub) && sub.matches("[A-Za-z0-9_]+");
+    }
+
+    /** True if [sub]'s rules could be asked for and no answer (not even a failed one) is known yet. */
+    static boolean needsRules(String sub) {
+        if (!rulesNameOk(sub)) return false;
+        synchronized (RULES) {
+            return !RULES.containsKey(sub.toLowerCase(java.util.Locale.ROOT));
+        }
+    }
+
+    /** Runs the waiters of [key] on the main thread (not with RULES held). */
+    private static void releaseWaiters(String key) {
+        List<Runnable> waiting;
+        synchronized (RULES) {
+            waiting = WAITERS.remove(key);
+        }
+        if (waiting == null) return;
+        for (Runnable r : waiting) MAIN.post(r);
+    }
+
+    /**
+     * Hook (rif's about.json parser, free c4.n.i0 / Platinum d4.n.i0, at entry; a pool thread): rif
+     * loads /r/&lt;sub&gt;/about.json after every feed of a named sub, and the same reply says which
+     * media its comments take. The rules are noted here, so the reply dialog needn't ask again.
+     * Returns a stream with the same bytes (the reply is held, up to {@link #ABOUT_MAX_BYTES}).
+     */
+    public static InputStream aboutStream(InputStream in) {
+        if (in == null) return null;
+        ByteArrayOutputStream read = new ByteArrayOutputStream();
+        try {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                read.write(buf, 0, n);
+                if (read.size() > ABOUT_MAX_BYTES) {
+                    return new java.io.SequenceInputStream(new ByteArrayInputStream(read.toByteArray()), in);
+                }
+            }
+        } catch (Throwable t) {
+            // What was read, then the rest (or the same error) from the source: rif fails as it would have.
+            Log.w(TAG, "about reply not read", t);
+            return new java.io.SequenceInputStream(new ByteArrayInputStream(read.toByteArray()), in);
+        }
+        byte[] body = read.toByteArray();
+        try {
+            noteAbout(new String(body, UTF8));
+        } catch (Throwable t) {
+            Log.w(TAG, "about rules not noted", t);
+        }
+        return new ByteArrayInputStream(body);
+    }
+
+    /** Notes the media rules in an about.json reply for its sub ({@code data.display_name}); no-op for anything else. */
+    static void noteAbout(String aboutJson) {
+        try {
+            JSONObject data = new JSONObject(aboutJson).optJSONObject("data");
+            String name = data != null ? data.optString("display_name", "") : "";
+            if (!rulesNameOk(name)) return;
+            String key = name.toLowerCase(java.util.Locale.ROOT);
+            synchronized (RULES) {
+                RULES.put(key, new Rules(allowedMediaTypes(aboutJson)));
+            }
+            releaseWaiters(key);
+        } catch (JSONException e) {
+            // Not about.json's shape: rif's own parse says so.
+        }
+    }
+
+    /**
+     * Looks up a sub's comment media rules off the main thread, once per sub per process.
+     * {@code onDone} (may be null) runs on the main thread when the rules are known, or the fetch
+     * ended any way (HTTP error, no network); at once for a sub that has an answer or can't be asked.
+     * A call while a fetch is running just waits for it.
+     */
+    private static void fetchRules(final Context ctx, final String sub, final Runnable onDone) {
+        if (!rulesNameOk(sub)) {
+            if (onDone != null) MAIN.post(onDone);
+            return;
+        }
         final String key = sub.toLowerCase(java.util.Locale.ROOT);
         synchronized (RULES) {
-            if (RULES.containsKey(key) || !FETCHING.add(key)) return;
+            if (RULES.containsKey(key)) {
+                if (onDone != null) MAIN.post(onDone);
+                return;
+            }
+            if (onDone != null) {
+                List<Runnable> waiting = WAITERS.get(key);
+                if (waiting == null) WAITERS.put(key, waiting = new ArrayList<>());
+                waiting.add(onDone);
+            }
+            if (!FETCHING.add(key)) return;
         }
         new Thread(new Runnable() {
             @Override
@@ -1308,6 +1464,7 @@ public final class CommentMedia {
                     synchronized (RULES) {
                         FETCHING.remove(key);
                     }
+                    releaseWaiters(key);
                 }
             }
         }, "rif-comment-media-rules").start();

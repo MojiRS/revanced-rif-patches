@@ -118,6 +118,51 @@ final class PollModel {
         }
     }
 
+    /** The poll of a post as rif's own thread request returned it, with the post's id. */
+    static final class Captured {
+        final String id;
+        final PollModel model;
+
+        Captured(String id, PollModel model) {
+            this.id = id;
+            this.model = model;
+        }
+    }
+
+    private static final Pattern POLL_DATA_KEY = Pattern.compile("\"poll_data\"\\s*:\\s*\\{");
+    private static final Pattern POST_ID = Pattern.compile("[a-z0-9]{1,20}");
+
+    /**
+     * The poll in listing 0 of a thread reply, cut off right after the post's object (see
+     * {@link ListingTee}), i.e. {@code [{"kind":"Listing",...}} without the closing bracket. Null
+     * when the post has no poll or the text doesn't parse. rif's thread request has no
+     * {@code raw_json=1}, so option text arrives with {@code &lt; &gt; &amp;} in it: it is
+     * unescaped here to match what our own fetch returns.
+     */
+    static Captured fromListing(String listingPrefix) {
+        try {
+            if (listingPrefix == null || !POLL_DATA_KEY.matcher(listingPrefix).find()) return null;
+            String s = listingPrefix.trim() + "]";
+            PollModel m = parse(s);
+            if (m == null) return null;
+            JSONObject post = new JSONArray(s).getJSONObject(0).getJSONObject("data")
+                    .getJSONArray("children").getJSONObject(0).getJSONObject("data");
+            String id = post.optString("id", "");
+            if (!POST_ID.matcher(id).matches()) return null;
+            List<Option> options = new ArrayList<>();
+            for (Option o : m.options) options.add(new Option(o.id, unescapeHtml(o.text), o.votes));
+            return new Captured(id, new PollModel(options, m.total, m.endMs, m.userSelection, m.subreddit));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Undoes Reddit's escaping of {@code < > &} (without raw_json=1); {@code &amp;} last, so "&amp;lt;" stays "&lt;". */
+    static String unescapeHtml(String s) {
+        if (s == null || s.indexOf('&') < 0) return s;
+        return s.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+    }
+
     static PollModel fromPollData(JSONObject poll) {
         JSONArray arr = poll.optJSONArray("options");
         if (arr == null || arr.length() == 0) return null;

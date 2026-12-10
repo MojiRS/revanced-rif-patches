@@ -43,6 +43,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -412,22 +413,80 @@ public final class Polls {
                 CACHE.put(id, e);
             }
             e.inFlight = false;
-            long now = SystemClock.elapsedRealtime();
+            store(id, model, SystemClock.elapsedRealtime(), System.currentTimeMillis());
+        } catch (Throwable t) {
+            Log.w(TAG, "loaded failed", t);
+        }
+    }
+
+    /**
+     * Main thread: records [model] (null: the fetch failed) for post [id] as fetched at [fetchedAt]
+     * (SystemClock.elapsedRealtime) / [wallMs] (wall clock), and brings the bound post bodies up to
+     * date. Doesn't touch {@code inFlight}: a fetch of ours may still be running.
+     */
+    private static void store(String id, PollModel model, long fetchedAt, long wallMs) {
+        try {
+            Poll e = CACHE.get(id);
+            if (e == null) {
+                e = new Poll();
+                CACHE.put(id, e);
+            }
             if (model != null) {
                 e.model = model;
-                e.fetchedAt = now;
-                e.fetchedWallMs = System.currentTimeMillis();
+                e.fetchedAt = fetchedAt;
+                e.fetchedWallMs = wallMs;
                 e.failedAt = 0;
                 e.version++;
             } else {
-                e.failedAt = now;
+                e.failedAt = fetchedAt;
             }
             for (Map.Entry<TextView, String> b : new ArrayList<>(BOUND.entrySet())) {
                 TextView tv = b.getKey();
                 if (tv != null && id.equals(b.getValue()) && tv.isAttachedToWindow()) show(tv, id);
             }
         } catch (Throwable t) {
-            Log.w(TAG, "loaded failed", t);
+            Log.w(TAG, "store failed", t);
+        }
+    }
+
+    // ---- poll from rif's own thread reply ----------------------------------------------------
+
+    /** rif's thread request is cached for this long (Cache-Control max-age=60). */
+    private static final long RIF_MAX_AGE_MS = 60_000;
+
+    /**
+     * Hook (rif's thread parser, free n2.r.b0 / Platinum o2.r.b0, at entry; a pool thread): wraps
+     * the reply so the post's {@code poll_data} is read from rif's own request instead of ours.
+     * The reply itself is not changed. Any failure leaves rif's stream alone.
+     */
+    public static InputStream threadStream(InputStream in) {
+        try {
+            if (in == null) return in;
+            return new ListingTee(in, Polls::threadListing);
+        } catch (Throwable t) {
+            Log.w(TAG, "thread stream not wrapped", t);
+            return in;
+        }
+    }
+
+    /** The first listing of rif's thread reply (reading thread): hands a poll over to the main thread. */
+    private static void threadListing(String text) {
+        try {
+            final PollModel.Captured c = PollModel.fromListing(text);
+            if (c == null) return;
+            // The reply may come from rif's HTTP cache, up to a minute old: say it was fetched that
+            // much earlier, so an ended poll isn't taken for final when it was cached before its end.
+            final long at = SystemClock.elapsedRealtime();
+            final long wall = System.currentTimeMillis() - RIF_MAX_AGE_MS;
+            MAIN.post(() -> {
+                try {
+                    store(c.id, c.model, at, wall);
+                } catch (Throwable t) {
+                    Log.w(TAG, "thread poll not stored", t);
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "thread listing", t);
         }
     }
 

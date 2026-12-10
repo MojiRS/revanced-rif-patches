@@ -43,7 +43,7 @@ import java.util.WeakHashMap;
  * ({@code /api/editusertext}) with the original markdown, each marker replaced by its bare
  * {@code https://i.redd.it/<id>.<ext>} link on a line of its own. Rif shows such a link inline (with
  * "Inline comment images"); other clients see a link. A few retries with backoff cover Reddit's rate
- * limit; if the edit still fails the post stays as it is and the user is told.</li>
+ * limit, 5xx and network errors (other errors stop at once); if the edit still fails the post stays as it is and the user is told.</li>
  * </ol>
  * A post without a marker is not touched, and no request is made for it.
  */
@@ -186,11 +186,48 @@ public final class SelfPostMedia {
         return CommentMedia.firstError(reply) != null;
     }
 
-    /** What an edit's reply says: null for success, else a reason for the log. */
-    static String editResult(int code, String body) {
-        if (code != 200) return "HTTP " + code;
+    /**
+     * Why an edit failed: {@code reason} is for the log, {@code transientFailure} says another try
+     * may work, {@code waitHintMs} is how long Reddit asked us to wait (RATELIMIT; 0 = no hint).
+     */
+    static final class Failure {
+        final String reason;
+        final boolean transientFailure;
+        final long waitHintMs;
+
+        Failure(String reason, boolean transientFailure, long waitHintMs) {
+            this.reason = reason;
+            this.transientFailure = transientFailure;
+            this.waitHintMs = waitHintMs;
+        }
+    }
+
+    /**
+     * What an edit's reply says: null for success, else the failure. Worth another try (the same
+     * edit sent twice changes nothing more): HTTP 408, 429 and 500-504, and a RATELIMIT reply.
+     * Everything else (other 4xx, other Reddit errors) is final.
+     */
+    static Failure classify(int code, String body) {
+        if (code != 200) {
+            boolean again = code == 408 || code == 429 || (code >= 500 && code <= 504);
+            return new Failure("HTTP " + code, again, 0);
+        }
         String error = CommentMedia.firstError(body);
-        return error;
+        if (error == null) return null;
+        if (!error.startsWith("RATELIMIT")) return new Failure(error, false, 0);
+        long hint = 0;
+        try {
+            double seconds = new JSONObject(body).getJSONObject("json").optDouble("ratelimit", 0);
+            if (seconds > 0 && seconds < 86400) hint = (long) Math.ceil(seconds * 1000);
+        } catch (JSONException ignored) {
+        }
+        return new Failure(error, true, hint);
+    }
+
+    /** A request that threw: a dropped connection is worth another try, a logged-out account or anything unexpected is not. */
+    static Failure classifyException(Throwable t) {
+        boolean again = t instanceof ImageHosting.RetryableException || t instanceof IOException;
+        return new Failure(t instanceof ImageHosting.UploadException ? t.getMessage() : String.valueOf(t), again, 0);
     }
 
     /** How much longer to wait, given when the reply came in and now (both SystemClock.elapsedRealtime values). */
@@ -614,22 +651,33 @@ public final class SelfPostMedia {
 
     /** One try of the flatten edit: null on success, else why it failed. */
     interface Attempt {
-        String run();
+        Failure run();
     }
 
     interface Sleeper {
         void sleep(long ms) throws InterruptedException;
     }
 
-    /** Runs {@code attempt} up to {@code 1 + backoffMs.length} times, waiting {@code backoffMs[i]} after the i-th failure. */
+    /**
+     * Runs {@code attempt} up to {@code 1 + backoffMs.length} times, waiting {@code backoffMs[i]}
+     * after the i-th failure (or Reddit's RATELIMIT hint, if longer). A failure that another try
+     * can't fix ends it at once, and so does a rate-limit hint longer than the schedule that is left.
+     */
     static boolean retry(Attempt attempt, long[] backoffMs, Sleeper sleeper) {
         for (int i = 0; ; i++) {
-            String failure = attempt.run();
+            Failure failure = attempt.run();
             if (failure == null) return true;
-            Log.w(TAG, "flatten try " + (i + 1) + " failed: " + failure);
+            Log.w(TAG, "flatten try " + (i + 1) + " failed: " + failure.reason);
+            if (!failure.transientFailure) return false;
             if (i >= backoffMs.length) return false;
+            long left = 0;
+            for (int j = i; j < backoffMs.length; j++) left += backoffMs[j];
+            if (failure.waitHintMs > left) {
+                Log.w(TAG, "flatten: Reddit asks for " + failure.waitHintMs + " ms, more than the " + left + " ms left");
+                return false;
+            }
             try {
-                sleeper.sleep(backoffMs[i]);
+                sleeper.sleep(Math.max(backoffMs[i], failure.waitHintMs));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;
@@ -993,16 +1041,14 @@ public final class SelfPostMedia {
         final String[] reply = new String[1];
         boolean done = retry(new Attempt() {
             @Override
-            public String run() {
+            public Failure run() {
                 try {
                     RedditApi.Resp r =ImageHosting.authed(ctx, API + "/api/editusertext", form);
-                    String failure = editResult(r.code, r.body);
+                    Failure failure = classify(r.code, r.body);
                     if (failure == null) reply[0] = r.body != null ? r.body : "";
                     return failure;
-                } catch (ImageHosting.UploadException e) {
-                    return e.getMessage();
                 } catch (Throwable t) {
-                    return String.valueOf(t);
+                    return classifyException(t);
                 }
             }
         }, FLATTEN_BACKOFF_MS, new Sleeper() {

@@ -139,25 +139,68 @@ public class SelfPostMediaTest {
         assertFalse(SelfPostMedia.hasErrors("{\"json\":{\"errors\":[]}}"));
     }
 
+    private static final SelfPostMedia.Failure LIMITED = new SelfPostMedia.Failure("RATELIMIT: wait", true, 0);
+    private static final SelfPostMedia.Failure H503 = new SelfPostMedia.Failure("HTTP 503", true, 0);
+    private static final SelfPostMedia.Failure H403 = new SelfPostMedia.Failure("HTTP 403", false, 0);
+
     @Test
-    public void editResultIsNullOnlyOnSuccess() {
-        assertNull(SelfPostMedia.editResult(200, "{\"json\":{\"errors\":[],\"data\":{\"things\":[]}}}"));
-        assertNotNull(SelfPostMedia.editResult(500, ""));
-        String limited = SelfPostMedia.editResult(200, "{\"json\":{\"errors\":[[\"RATELIMIT\",\"slow down\",\"ratelimit\"]]}}");
-        assertNotNull(limited);
-        assertTrue(limited.startsWith("RATELIMIT"));
+    public void classifyIsNullOnlyOnSuccess() {
+        assertNull(SelfPostMedia.classify(200, "{\"json\":{\"errors\":[],\"data\":{\"things\":[]}}}"));
+        // A 200 that isn't JSON counts as success, as before.
+        assertNull(SelfPostMedia.classify(200, "ok"));
+        assertNotNull(SelfPostMedia.classify(500, ""));
+    }
+
+    @Test
+    public void classifyRetriesOnlyWhatMayPass() {
+        for (int code : new int[] {408, 429, 500, 502, 503, 504}) {
+            SelfPostMedia.Failure f = SelfPostMedia.classify(code, "");
+            assertTrue("HTTP " + code, f.transientFailure);
+            assertEquals("HTTP " + code, f.reason);
+        }
+        for (int code : new int[] {400, 401, 403, 404, 410, 413, 505}) {
+            assertFalse("HTTP " + code, SelfPostMedia.classify(code, "").transientFailure);
+        }
+        for (String code : new String[] {"NOT_AUTHOR", "TOO_LONG", "NO_TEXT", "INVALID_MEDIA_ASSETS", "SUBMIT_VALIDATION_BODY", "WHATEVER"}) {
+            SelfPostMedia.Failure f = SelfPostMedia.classify(200, "{\"json\":{\"errors\":[[\"" + code + "\",\"x\",\"text\"]]}}");
+            assertFalse(code, f.transientFailure);
+            assertTrue(f.reason.startsWith(code));
+        }
+    }
+
+    @Test
+    public void classifyReadsTheRateLimitHint() {
+        SelfPostMedia.Failure f = SelfPostMedia.classify(200,
+                "{\"json\":{\"errors\":[[\"RATELIMIT\",\"slow down\",\"ratelimit\"]],\"ratelimit\":2.5}}");
+        assertTrue(f.transientFailure);
+        assertEquals(2500, f.waitHintMs);
+        assertTrue(f.reason.startsWith("RATELIMIT"));
+        // No hint, or nonsense: the schedule's own wait applies.
+        assertEquals(0, SelfPostMedia.classify(200, "{\"json\":{\"errors\":[[\"RATELIMIT\",\"x\",\"ratelimit\"]]}}").waitHintMs);
+        assertEquals(0, SelfPostMedia.classify(200, "{\"json\":{\"errors\":[[\"RATELIMIT\",\"x\",\"ratelimit\"]],\"ratelimit\":-3}}").waitHintMs);
+        assertEquals(0, SelfPostMedia.classify(200, "{\"json\":{\"errors\":[[\"RATELIMIT\",\"x\",\"ratelimit\"]],\"ratelimit\":1e9}}").waitHintMs);
+    }
+
+    @Test
+    public void classifyExceptions() {
+        assertTrue(SelfPostMedia.classifyException(new ImageHosting.RetryableException("network")).transientFailure);
+        assertTrue(SelfPostMedia.classifyException(new java.io.IOException("reset")).transientFailure);
+        SelfPostMedia.Failure out = SelfPostMedia.classifyException(new ImageHosting.UploadException("Log in to upload media."));
+        assertFalse(out.transientFailure);
+        assertEquals("Log in to upload media.", out.reason);
+        assertFalse(SelfPostMedia.classifyException(new IllegalStateException("bug")).transientFailure);
     }
 
     private static final class Script implements SelfPostMedia.Attempt {
-        final String[] results;
+        final SelfPostMedia.Failure[] results;
         int calls;
 
-        Script(String... results) {
+        Script(SelfPostMedia.Failure... results) {
             this.results = results;
         }
 
         @Override
-        public String run() {
+        public SelfPostMedia.Failure run() {
             return results[Math.min(calls++, results.length - 1)];
         }
     }
@@ -173,7 +216,7 @@ public class SelfPostMediaTest {
 
     @Test
     public void flattenRetriesWithBackoffUntilItWorks() {
-        Script script = new Script("RATELIMIT: wait", "RATELIMIT: wait", null);
+        Script script = new Script(LIMITED, LIMITED, null);
         Clock clock = new Clock();
         assertTrue(SelfPostMedia.retry(script, new long[] {3, 4, 6}, clock));
         assertEquals(3, script.calls);
@@ -181,8 +224,54 @@ public class SelfPostMediaTest {
     }
 
     @Test
+    public void flattenSucceedsOnTheSecondTryAfterA503() {
+        Script script = new Script(H503, null);
+        Clock clock = new Clock();
+        assertTrue(SelfPostMedia.retry(script, SelfPostMedia.FLATTEN_BACKOFF_MS, clock));
+        assertEquals(2, script.calls);
+        assertEquals(Arrays.asList(3000L), clock.waited);
+    }
+
+    @Test
+    public void flattenStopsAtOnceOnAPermanentFailure() {
+        Script script = new Script(H403);
+        Clock clock = new Clock();
+        assertFalse(SelfPostMedia.retry(script, SelfPostMedia.FLATTEN_BACKOFF_MS, clock));
+        assertEquals(1, script.calls);
+        assertTrue(clock.waited.isEmpty());
+    }
+
+    @Test
+    public void flattenHonoursARateLimitHint() {
+        Script script = new Script(new SelfPostMedia.Failure("RATELIMIT", true, 7000), null);
+        Clock clock = new Clock();
+        assertTrue(SelfPostMedia.retry(script, SelfPostMedia.FLATTEN_BACKOFF_MS, clock));
+        assertEquals(Arrays.asList(7000L), clock.waited);
+        // A hint shorter than the scheduled wait doesn't shorten it.
+        script = new Script(new SelfPostMedia.Failure("RATELIMIT", true, 1000), null);
+        clock = new Clock();
+        assertTrue(SelfPostMedia.retry(script, SelfPostMedia.FLATTEN_BACKOFF_MS, clock));
+        assertEquals(Arrays.asList(3000L), clock.waited);
+    }
+
+    @Test
+    public void flattenStopsWhenTheRateLimitOutlastsTheSchedule() {
+        // 31 s of schedule in all; a 40 s hint can't be waited out.
+        Script script = new Script(new SelfPostMedia.Failure("RATELIMIT", true, 40000), null);
+        Clock clock = new Clock();
+        assertFalse(SelfPostMedia.retry(script, SelfPostMedia.FLATTEN_BACKOFF_MS, clock));
+        assertEquals(1, script.calls);
+        assertTrue(clock.waited.isEmpty());
+        // Later in the schedule less is left: 18 s after three waits.
+        script = new Script(H503, H503, H503, new SelfPostMedia.Failure("RATELIMIT", true, 25000), null);
+        clock = new Clock();
+        assertFalse(SelfPostMedia.retry(script, SelfPostMedia.FLATTEN_BACKOFF_MS, clock));
+        assertEquals(4, script.calls);
+    }
+
+    @Test
     public void flattenGivesUpAfterTheBackoffRunsOut() {
-        Script script = new Script("HTTP 500");
+        Script script = new Script(H503);
         Clock clock = new Clock();
         assertFalse(SelfPostMedia.retry(script, SelfPostMedia.FLATTEN_BACKOFF_MS, clock));
         assertEquals(SelfPostMedia.FLATTEN_BACKOFF_MS.length + 1, script.calls);
@@ -569,7 +658,7 @@ public class SelfPostMediaTest {
 
     @Test
     public void firstTryNeedsNoWait() {
-        Script script = new Script((String) null);
+        Script script = new Script((SelfPostMedia.Failure) null);
         Clock clock = new Clock();
         assertTrue(SelfPostMedia.retry(script, new long[] {1, 2}, clock));
         assertEquals(1, script.calls);

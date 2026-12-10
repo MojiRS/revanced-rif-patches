@@ -247,6 +247,17 @@ internal val replyDialogCreateFingerprint = fingerprint {
     }
 }
 
+// The subreddit-about loader's response parser (free c4.n.i0, Platinum d4.n.i0): (InputStream) ->
+// RedditThing for /r/<name>/about.json, whole body in a catch-Exception. The one with this error
+// string; the sidebar's parser (SubredditDescriptionFallbackPatch) and the submit rules loader's
+// have the same signature but not the string. CommentMedia.aboutStream reads the sub's comment media
+// rules from the reply, so the reply dialog needn't ask Reddit again.
+internal val aboutParserFingerprint = fingerprint {
+    returns("Lcom/andrewshu/android/reddit/things/objects/RedditThing;")
+    parameters("Ljava/io/InputStream;")
+    custom { method, _ -> method.hasString("Error reading a Reddit from JSON. Invalid subreddit?") }
+}
+
 // CommentReplyTask (kept names in both builds): d0() builds the form parameters, j0(InputStream) parses the reply.
 internal val commentParamsFingerprint = fingerprint {
     custom { method, classDef ->
@@ -627,6 +638,17 @@ val redditImageHostingPatch = bytecodePatch(
                 invoke-virtual { p0 }, $requireArguments
                 move-result-object v0
                 invoke-static { p0, v$barRegister, v$editorRegister, v0 }, $COMMENT_MEDIA->onReplyDialog(Ljava/lang/Object;Landroid/view/View;Landroid/widget/EditText;$BUNDLE)V
+            """,
+        )
+
+        // Hook 5b: rif's about.json parser (5 registers, so p1 = v4 fits invoke-static; no scratch
+        // register needed): the reply is read once and handed on unchanged, and the sub's comment
+        // media rules in it are kept, so the dialog needn't ask for them.
+        aboutParserFingerprint.method.addInstructions(
+            0,
+            """
+                invoke-static { p1 }, $COMMENT_MEDIA->aboutStream(Ljava/io/InputStream;)Ljava/io/InputStream;
+                move-result-object p1
             """,
         )
 

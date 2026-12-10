@@ -5,6 +5,7 @@ androidx.preference.SeekBarPreference$a.onProgressChanged:(Landroid/widget/SeekB
 b5.y0.P:(Ljava/io/InputStream;)V	RedditBlocks.inspect:(Ljava/lang/Object;Ljava/io/InputStream;)Ljava/io/InputStream;	1
 c4.i.p:(Lc4/o;I)V	RandomSubreddit.pickerLabel:(Ljava/lang/String;I)Ljava/lang/String;	1
 c4.i.r:()V	RandomSubreddit.addPickerRow:(Ljava/util/ArrayList;)V	1
+c4.n.i0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/things/objects/RedditThing;	CommentMedia.aboutStream:(Ljava/io/InputStream;)Ljava/io/InputStream;	1
 com.andrewshu.android.reddit.MainActivity.l1:()V	ShareLinks.interceptIntent:(Landroid/app/Activity;)Z	1
 com.andrewshu.android.reddit.RedditIsFunApplication.onCreate:()V	AdSettings.keepProEnabled:(Landroid/content/Context;)V	1
 com.andrewshu.android.reddit.RedditIsFunApplication.onCreate:()V	Settings.init:(Landroid/content/Context;)V	1
@@ -69,6 +70,7 @@ k3.b.H:([Ljava/lang/Void;)Ljava/lang/String;	ImageHosting.upload:(Ljava/lang/Obj
 l3.g.q:(Ljava/lang/String;Ljava/lang/String;Ln3/d;Ljava/lang/String;Ljava/lang/String;ZLcom/andrewshu/android/reddit/ads/WhitelistStatus;Landroidx/fragment/app/FragmentManager;Landroid/content/Context;Lu1/b;)V	ShareLinks.intercept:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Object;Ljava/lang/Object;Landroid/content/Context;Ljava/lang/Object;)Z	1
 n2.i0.I:(Ln2/i0$a;)V	BrokenLinks.repair:(Landroid/text/Spannable;)V	1
 n2.o.h:(Ln2/m;Lcom/andrewshu/android/reddit/things/objects/CommentThing;Landroidx/fragment/app/Fragment;)V	InlineImages.attach:(Landroid/widget/TextView;)V	1
+n2.r.b0:(Ljava/io/InputStream;)Ljava/util/List;	Polls.threadStream:(Ljava/io/InputStream;)Ljava/io/InputStream;	1
 n2.r.k0:(Lcom/andrewshu/android/reddit/things/objects/Thing;)Z	BlockedComments.hide:(ZLjava/lang/String;)Z	1
 o5.h.a:(Landroid/graphics/Bitmap;Landroid/net/Uri;)Landroid/graphics/Bitmap;	ImageHosting.isVideo:(Landroid/net/Uri;)Z	1
 o5.h.d:(Landroid/net/Uri;II)Landroid/graphics/Bitmap;	ImageHosting.videoPreview:(Landroid/net/Uri;II)Landroid/graphics/Bitmap;	1
