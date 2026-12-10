@@ -37,6 +37,7 @@ public final class Settings {
     public static final String KEY_HIDE_BLOCKED_DISTINGUISHED = "HIDE_BLOCKED_DISTINGUISHED";
     public static final String KEY_RANDNSFW_SIDEBAR = "RANDNSFW_SIDEBAR";
     public static final String KEY_API_MAIL_CHECK_MINUTES = "API_MAIL_CHECK_MINUTES";
+    public static final String KEY_API_SKIP_DUPLICATES = "API_SKIP_DUPLICATES";
 
     // Not a setting: set once the 1.10.1 videos-follow-images migration has run (see migrate()).
     private static final String KEY_MIGRATED_VIDEOS_FROM_IMAGES = "MIGRATED_INLINE_VIDEOS_FROM_IMAGES";
@@ -246,6 +247,11 @@ public final class Settings {
         } catch (Throwable t) {
             return ApiThrottle.MAIL_DEFAULT_MINUTES;
         }
+    }
+
+    /** "Skip duplicate requests": no token refresh + retry on a permanent block page, one profile load, cached galleries. On by default. */
+    public static boolean apiSkipDuplicates() {
+        return get(KEY_API_SKIP_DUPLICATES, true);
     }
 
     /** Long press on an inline image, video or table selects its comment. Off when all three are off (its UI dependency). */

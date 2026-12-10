@@ -36,4 +36,21 @@ public final class ReduceApiCalls {
             return true;
         }
     }
+
+    // ---- Reddit's block page (h3.c.Y / i3.c.Y, top of the non-success handler) ----
+
+    /**
+     * True when rif's "invalidate the token and retry" should be skipped for this 403 (the hook then
+     * sets rif's own "retry done" flag, so rif throws the same error it throws after the second 403).
+     */
+    public static boolean skipTokenRetry(Object response, String contentType, String wwwAuthenticate) {
+        try {
+            if (!Settings.apiSkipDuplicates()) return false;
+            String url = ApiThrottle.urlOfResponseText(String.valueOf(response));
+            return ApiThrottle.skipBlockedRetry(403, contentType, wwwAuthenticate, url);
+        } catch (Throwable t) {
+            Log.w(TAG, "block page check failed", t);
+            return false;
+        }
+    }
 }

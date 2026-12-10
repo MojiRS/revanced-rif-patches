@@ -52,6 +52,7 @@ i2.c$a.d0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/browser/redditgal
 i3.c.H:([Ljava/lang/Void;)Ljava/lang/Object;	RandomSubreddit.resolve:(Landroid/net/Uri;)Landroid/net/Uri;	1
 i3.c.H:([Ljava/lang/Void;)Ljava/lang/Object;	ShareLinks.holdRequest:(Landroid/net/Uri;)Z	1
 i3.c.Y:(Lokhttp3/e0;Lokhttp3/f0;ZLjava/lang/String;)Ljava/lang/Object;	RedditBlocks.noteRequest:(Z)V	1
+i3.c.Y:(Lokhttp3/e0;Lokhttp3/f0;ZLjava/lang/String;)Ljava/lang/Object;	ReduceApiCalls.skipTokenRetry:(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Z	1
 j5.f.D2:(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;	CommentMedia.onPostEditDialog:(Ljava/lang/Object;Landroid/view/View;Landroid/widget/EditText;Landroid/os/Bundle;)V	1
 k2.a$b.h0:(Lcom/andrewshu/android/reddit/things/objects/ThreadMediaRedditVideo;)V	VideoLinks.orStreamFallback:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;	1
 k2.c$b.f0:(Lcom/andrewshu/android/reddit/things/objects/ThreadMediaRedditVideo;)V	VideoProcessing.metadataToast:(Ljava/lang/Object;Landroid/content/Context;II)V	1

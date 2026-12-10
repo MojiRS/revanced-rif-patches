@@ -12,6 +12,7 @@ import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patcher.patch.resourcePatch
 import app.revanced.patches.rif.settings.addRevancedPreferenceCategory
 import app.revanced.patches.rif.settings.addStringArray
+import app.revanced.patches.rif.settings.checkBoxPreference
 import app.revanced.patches.rif.settings.listPreference
 import app.revanced.patches.rif.settings.revancedSettingsPatch
 import app.revanced.patches.rif.settings.revancedSettingsResourcePatch
@@ -21,7 +22,10 @@ import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.iface.reference.StringReference
+import com.android.tools.smali.dexlib2.AccessFlags
 
 private const val EXTENSION = "Lapp/revanced/extension/rif/ReduceApiCalls;"
 
@@ -42,6 +46,22 @@ internal val inAppMailCheckFingerprint = fingerprint {
         !classDef.type.endsWith("/CheckMailJob;") && method.callsCheckMail()
     }
 }
+
+// The request base's non-success handler `Y(Response, ResponseBody, signedIn, token)Object` (free h3.c,
+// Platinum i3.c): on a 401/403 for a signed-in request it invalidates the token and retries once (flag
+// `o`). Found by signature and the "com.reddit" account type, not by name: Patcheddit (Morphe) wraps
+// it and moves the body to a `morpheOriginal_*` method; subclasses that override it lack the string.
+internal val requestErrorHandlerFingerprint = fingerprint {
+    returns("Ljava/lang/Object;")
+    parameters("Lokhttp3/e0;", "Lokhttp3/f0;", "Z", "Ljava/lang/String;")
+    custom { method, _ -> method.hasConstString("com.reddit") }
+}
+
+private fun Method.hasConstString(value: String) = implementation?.instructions?.any {
+    it.opcode == Opcode.CONST_STRING && ((it as ReferenceInstruction).reference as StringReference).string == value
+} == true
+
+private const val OKHTTP_RESPONSE = "Lokhttp3/e0;"
 
 /** The rif patches screen's "Reduce API calls" category. */
 val reduceApiCallsSettingsResourcePatch = resourcePatch(
@@ -68,6 +88,7 @@ val reduceApiCallsSettingsResourcePatch = resourcePatch(
                     summary = "%s while rif is open",
                 ),
             )
+            category.appendChild(doc.checkBoxPreference("API_SKIP_DUPLICATES", "Skip duplicate requests"))
         }
     }
 }
@@ -83,6 +104,7 @@ val reduceApiCallsPatch = bytecodePatch(
 
     execute {
         reduceInAppMailChecks()
+        skipBlockedRetries()
     }
 }
 
@@ -123,5 +145,74 @@ private fun BytecodePatchContext.reduceInAppMailChecks() {
             invoke-static {}, $CHECK_MAIL_SERVICE->m()V
         """,
         ExternalLabel("skip", next),
+    )
+}
+
+/**
+ * Reddit's permanent block page (HTML 403 on `/api/info`, `/by_id/`, `/api/morechildren`): rif then
+ * invalidates a working token and sends the request again, which is blocked the same way. At the top of
+ * the handler (`v0`-`v4` are free there), when the response is a 403 the extension may decide the
+ * retry is pointless, and then we set rif's own "retry done" flag. rif skips the retry and throws the
+ * same error it throws after the second 403. `p3` (signed in) is left alone.
+ *
+ * `okhttp3.Response` member names differ per build (code free `s()`, Platinum `r()`; header getter free
+ * `z(String)`, Platinum `x(String)`), so both are read from the code: the code getter is what the
+ * handler calls first on `p1`, the header getter is the class's only `(String)String` instance method.
+ */
+private fun BytecodePatchContext.skipBlockedRetries() {
+    val method = requestErrorHandlerFingerprint.method
+    val code = method.implementation!!.instructions.toList()
+    val where = "${method.definingClass}->${method.name}"
+    // The code getter is the first thing the handler calls on its Response parameter (p1). Another patch's
+    // hook (Explain Reddit blocks' noteRequest) may already sit before it, so look for the call, not index 0.
+    val responseRegister = method.implementation!!.registerCount - 4
+    val codeGetter = code.firstNotNullOfOrNull { insn ->
+        val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference
+        if (insn.opcode == Opcode.INVOKE_VIRTUAL && insn is FiveRegisterInstruction && insn.registerCount == 1 &&
+            insn.registerC == responseRegister && ref != null && ref.definingClass == OKHTTP_RESPONSE &&
+            ref.returnType == "I" && ref.parameterTypes.isEmpty()
+        ) {
+            ref
+        } else {
+            null
+        }
+    } ?: throw PatchException("response code getter not found in $where")
+    val response = classes.firstOrNull { it.type == OKHTTP_RESPONSE }
+        ?: throw PatchException("$OKHTTP_RESPONSE not found")
+    val headerGetter = response.methods.singleOrNull {
+        !AccessFlags.STATIC.isSet(it.accessFlags) && it.returnType == "Ljava/lang/String;" &&
+            it.parameterTypes.toList() == listOf("Ljava/lang/String;")
+    } ?: throw PatchException("header getter of $OKHTTP_RESPONSE not found")
+    // The retry flag: the last boolean field written on `this` before the "com.reddit" account type is used.
+    val accountType = code.indexOfFirst {
+        it.opcode == Opcode.CONST_STRING && ((it as ReferenceInstruction).reference as StringReference).string == "com.reddit"
+    }
+    val flag = code.subList(0, accountType).lastOrNull { it.opcode == Opcode.IPUT_BOOLEAN }
+        ?.let { (it as ReferenceInstruction).reference as? FieldReference }
+        ?: throw PatchException("retry flag not found in $where")
+    if (flag.definingClass != method.definingClass || flag.type != "Z") throw PatchException("unexpected retry flag ${flag.name} in $where")
+    // Entry registers: the five ins (this + four parameters) are the last ones; v0 and v1 must be locals.
+    if (method.implementation!!.registerCount - 5 < 2) throw PatchException("$where has no free registers v0/v1")
+
+    method.addInstructionsWithLabels(
+        0,
+        """
+            invoke-virtual { p1 }, $OKHTTP_RESPONSE->${codeGetter.name}()I
+            move-result v0
+            const/16 v1, 0x193
+            if-ne v0, v1, :go
+            const-string v0, "Content-Type"
+            invoke-virtual { p1, v0 }, $OKHTTP_RESPONSE->${headerGetter.name}(Ljava/lang/String;)Ljava/lang/String;
+            move-result-object v0
+            const-string v1, "WWW-Authenticate"
+            invoke-virtual { p1, v1 }, $OKHTTP_RESPONSE->${headerGetter.name}(Ljava/lang/String;)Ljava/lang/String;
+            move-result-object v1
+            invoke-static { p1, v0, v1 }, $EXTENSION->skipTokenRetry(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Z
+            move-result v0
+            if-eqz v0, :go
+            iput-boolean v0, p0, ${flag.definingClass}->${flag.name}:Z
+            :go
+            nop
+        """,
     )
 }

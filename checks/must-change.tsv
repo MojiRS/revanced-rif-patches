@@ -49,3 +49,5 @@ Video download date	free	Lcom/andrewshu/android/reddit/browser/download/Download
 Video download date	platinum	Lcom/andrewshu/android/reddit/browser/download/DownloadService;.V(
 Reduce API calls	free	Lb5/r0;.c7(
 Reduce API calls	platinum	Lc5/r0;.R6(
+Reduce API calls	free	Lh3/c;.Y(
+Reduce API calls	platinum	Li3/c;.Y(
