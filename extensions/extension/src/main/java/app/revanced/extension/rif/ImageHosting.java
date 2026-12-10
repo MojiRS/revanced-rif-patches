@@ -1127,6 +1127,13 @@ public final class ImageHosting {
             throw new IllegalStateException(e);
         }
         RedditApi.Resp lease = authed(ctx, API + "/api/media/asset.json", form.getBytes(UTF8));
+        if (lease.code == 403 && lease.body != null && RedditBlocks.isBlockPage(lease.body.getBytes(UTF8))) {
+            // Reddit's edge "Blocked" page: short-lived (seen on quick repeated uploads), so retry
+            // after a pause. Before the token retry was limited to real token errors, a refresh
+            // plus retry happened to cover this.
+            Log.w(TAG, "asset request: Reddit's block page");
+            throw new RetryableException("Reddit blocked the upload for a moment (HTTP 403).");
+        }
         if (lease.code != 200) {
             Log.w(TAG, "asset request " + lease.code + ": " + lease.body);
             throw new UploadException("Reddit upload failed (HTTP " + lease.code + ").");
