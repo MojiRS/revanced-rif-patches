@@ -27,6 +27,8 @@ public final class RedditApi {
     static final class Resp {
         int code;
         String body;
+        /** The WWW-Authenticate response header, or null. */
+        String wwwAuthenticate;
     }
 
     /** No account is logged in to rif. */
@@ -46,14 +48,14 @@ public final class RedditApi {
     private RedditApi() {}
 
     /**
-     * One request with the user's token (a POST when {@code form} is non-null); a 401/403 gets a
-     * fresh token and one retry. Throws {@link LoggedOut}, {@link NoToken}, or another IOException
-     * when the request itself fails.
+     * One request with the user's token (a POST when {@code form} is non-null); a rejected token
+     * (see {@link #shouldRetryWithFreshToken}) gets a fresh token and one retry. Throws
+     * {@link LoggedOut}, {@link NoToken}, or another IOException when the request itself fails.
      */
     static Resp authed(Context ctx, String url, byte[] form, int connectMs, int readMs) throws IOException {
         String token = token(ctx);
         Resp r = call(ctx, url, form, token, connectMs, readMs);
-        if (r.code == 401 || r.code == 403) {
+        if (shouldRetryWithFreshToken(r.code, r.wwwAuthenticate)) {
             try {
                 AccountManager.get(ctx).invalidateAuthToken("com.reddit", token);
             } catch (Throwable ignored) {
@@ -62,6 +64,16 @@ public final class RedditApi {
             r = call(ctx, url, form, token, connectMs, readMs);
         }
         return r;
+    }
+
+    /**
+     * Whether a response means the token was rejected: always for 401; for 403 only when
+     * {@code WWW-Authenticate} says {@code invalid_token}, since a 403 is normally Reddit refusing
+     * the content (private, quarantined or banned subreddit), which a new token can't fix.
+     */
+    static boolean shouldRetryWithFreshToken(int code, String wwwAuthenticate) {
+        if (code == 401) return true;
+        return code == 403 && wwwAuthenticate != null && wwwAuthenticate.contains("invalid_token");
     }
 
     /**
@@ -91,6 +103,7 @@ public final class RedditApi {
             }
             Resp r = new Resp();
             r.code = conn.getResponseCode();
+            r.wwwAuthenticate = conn.getHeaderField("WWW-Authenticate");
             r.body = readText(r.code >= 400 ? conn.getErrorStream() : conn.getInputStream());
             return r;
         } finally {

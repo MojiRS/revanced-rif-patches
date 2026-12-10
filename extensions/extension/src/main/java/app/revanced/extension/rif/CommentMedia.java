@@ -727,7 +727,7 @@ public final class CommentMedia {
     private static final Map<String, String> EDIT_LINKS = Collections.synchronizedMap(new HashMap<String, String>());
     /** Edited comment name → its own media as looked up when the dialog opened (absent: unknown; NO_MEDIA: none). */
     private static final Map<String, Own> OWN = Collections.synchronizedMap(new HashMap<String, Own>());
-    private static final Own NO_MEDIA = new Own("", false, "");
+    static final Own NO_MEDIA = new Own("", false, "");
 
     /**
      * Hook (reply dialog factories for comment edits, right after the edited comment's name went in
@@ -739,6 +739,21 @@ public final class CommentMedia {
         } catch (Throwable t) {
             Log.w(TAG, "edit link not kept", t);
         }
+    }
+
+    /**
+     * Whether opening a comment edit needs the lookup of the comment's own media: not when the
+     * comment's text can't hold media ({@link #hasMediaCandidate}; the picker's and the send's
+     * checks only match text the lookup could confirm, and the send looks again for a candidate),
+     * nor when the answer from an earlier open is still current: a real {@code known} media whose
+     * reference the body still holds (rotation, reopening). A stored {@link #NO_MEDIA} is looked up
+     * again for a candidate body, since the comment may have gained media by an edit since. An
+     * unknown body ({@code editBody} null) looks up as before.
+     */
+    static boolean needsOwnLookup(String editBody, Own known) {
+        if (editBody == null) return true;
+        if (!hasMediaCandidate(editBody)) return false;
+        return known == null || known == NO_MEDIA || findOwnRef(editBody, known.id) == null;
     }
 
     private static WeakReference<Dialog> current = new WeakReference<>(null);
@@ -776,7 +791,9 @@ public final class CommentMedia {
                 String link = linkId36(args.getString(ARG_EDIT_LINK), args.getString("parentThingName"));
                 if (link != null) {
                     EDIT_LINKS.put(edit, link);
-                    fetchOwn(ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx, edit, link);
+                    if (needsOwnLookup(args.getString("editBody"), OWN.get(edit))) {
+                        fetchOwn(ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx, edit, link);
+                    }
                 } else {
                     Log.w(TAG, "edit of " + edit + ": post not known");
                 }
@@ -1278,6 +1295,12 @@ public final class CommentMedia {
                         }
                     } else {
                         Log.w(TAG, "rules for r/" + sub + ": HTTP " + r.code);
+                        if (r.code == 403 || r.code == 404) {
+                            // Private, banned or missing: it won't change, so don't ask again (null = unknown, allow).
+                            synchronized (RULES) {
+                                RULES.put(key, new Rules(null));
+                            }
+                        }
                     }
                 } catch (Throwable t) {
                     Log.w(TAG, "rules for r/" + sub + " not read: " + t);

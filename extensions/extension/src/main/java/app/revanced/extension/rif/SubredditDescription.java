@@ -204,40 +204,66 @@ public final class SubredditDescription {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
+    /** Fetches still running, by cache key, so a second open waits for the first instead of repeating it. */
+    private static final Map<String, Future<String>> INFLIGHT = new java.util.HashMap<String, Future<String>>();
+
+    /**
+     * Whether a non-200 answer is Reddit's settled "no rules for you" (private, banned or missing
+     * subreddit, rules not allowed), worth remembering; a timeout, rate limit or server error is not.
+     */
+    static boolean cacheableAnswer(int code) {
+        return code >= 400 && code < 500 && code != 408 && code != 429;
+    }
+
     /**
      * rules.json for [name] as rif's logged-in user, or null when logged out, on failure or after
-     * {@link #RULES_BUDGET_MS}. Blocking: called on rif's pool thread.
+     * {@link #RULES_BUDGET_MS}. Blocking: called on rif's pool thread. The request itself isn't
+     * cut off at the budget (HttpURLConnection can't be interrupted), so a late answer still lands
+     * in the cache for the next open. "" means Reddit answered with no rules to show.
      */
     private static String fetchRules(final String name) {
         final Context ctx = Settings.context();
         if (ctx == null || !RedditApi.loggedIn(ctx)) return null;
         final String key = name.toLowerCase(java.util.Locale.ROOT);
+        Future<String> f;
         synchronized (CACHE) {
             Object[] hit = CACHE.get(key);
             if (hit != null && System.currentTimeMillis() - (Long) hit[0] < CACHE_MS) return (String) hit[1];
+            f = INFLIGHT.get(key);
+            if (f == null) {
+                f = POOL.submit(new Callable<String>() {
+                    @Override
+                    public String call() throws Exception {
+                        try {
+                            RedditApi.Resp r = RedditApi.authed(ctx,
+                                    RedditApi.API + "/r/" + name + "/about/rules.json?raw_json=1", null,
+                                    CONNECT_MS, READ_MS);
+                            String result = null;
+                            if (r.code == 200) {
+                                result = r.body;
+                            } else {
+                                Log.w(TAG, "rules: HTTP " + r.code);
+                                if (cacheableAnswer(r.code)) result = "";
+                            }
+                            if (result != null) {
+                                synchronized (CACHE) {
+                                    CACHE.put(key, new Object[] {System.currentTimeMillis(), result});
+                                }
+                            }
+                            return result;
+                        } finally {
+                            synchronized (CACHE) {
+                                INFLIGHT.remove(key);
+                            }
+                        }
+                    }
+                });
+                INFLIGHT.put(key, f);
+            }
         }
-        Future<String> f = POOL.submit(new Callable<String>() {
-            @Override
-            public String call() throws Exception {
-                RedditApi.Resp r = RedditApi.authed(ctx,
-                        RedditApi.API + "/r/" + name + "/about/rules.json?raw_json=1", null, CONNECT_MS, READ_MS);
-                if (r.code != 200) {
-                    Log.w(TAG, "rules: HTTP " + r.code);
-                    return null;
-                }
-                return r.body;
-            }
-        });
         try {
-            String body = f.get(RULES_BUDGET_MS, TimeUnit.MILLISECONDS);
-            if (body != null) {
-                synchronized (CACHE) {
-                    CACHE.put(key, new Object[] {System.currentTimeMillis(), body});
-                }
-            }
-            return body;
+            return f.get(RULES_BUDGET_MS, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
-            f.cancel(true);
             Log.w(TAG, "rules: timed out");
         } catch (Throwable t) {
             Log.w(TAG, "rules failed: " + t);

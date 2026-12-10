@@ -171,6 +171,25 @@ final class PollModel {
         return endMs > 0 && endMs <= nowMs;
     }
 
+    /**
+     * True when this model was fetched (wall clock, ms) after the poll's end: its results are
+     * final, so there is nothing to refresh.
+     */
+    boolean finalAt(long fetchedWallMs) {
+        return endMs > 0 && fetchedWallMs >= endMs;
+    }
+
+    /**
+     * Whether a poll entry should be fetched again: [m] is the model last loaded (null: none,
+     * whatever failed), fetched at [fetchedWallMs] (wall clock) and [ageMs] ago. Never for a
+     * model that was fetched after its poll ended; otherwise once it is [staleMs] old.
+     */
+    static boolean stale(PollModel m, long fetchedWallMs, long ageMs, long staleMs) {
+        if (m == null) return true;
+        if (m.finalAt(fetchedWallMs)) return false;
+        return ageMs >= staleMs;
+    }
+
     // Not shown once the user voted: Reddit then returns the counts, so the results show.
     static final String FOOTER = "Tap to vote (open in browser)";
 

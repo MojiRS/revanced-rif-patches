@@ -27,6 +27,21 @@ public class SubredditDescriptionTest {
     }
 
     @Test
+    public void onlySettledRefusalsAreCached() {
+        assertTrue(SubredditDescription.cacheableAnswer(403));
+        assertTrue(SubredditDescription.cacheableAnswer(404));
+        assertTrue(SubredditDescription.cacheableAnswer(451));
+        assertFalse(SubredditDescription.cacheableAnswer(200));
+        assertFalse(SubredditDescription.cacheableAnswer(408));
+        assertFalse(SubredditDescription.cacheableAnswer(429));
+        assertFalse(SubredditDescription.cacheableAnswer(500));
+        assertFalse(SubredditDescription.cacheableAnswer(503));
+        // The cached "nothing" (an empty body) adds no rules, same as the null a failure gave.
+        assertEquals("", SubredditDescription.rulesHtml("", false));
+        assertEquals("", SubredditDescription.rulesHtml(null, false));
+    }
+
+    @Test
     public void nullDescriptionTakesPublicDescription() throws Exception {
         byte[] out = SubredditDescription.apply(about("null", quoted(HTML)));
         JSONObject data = new JSONObject(new String(out, UTF_8)).getJSONObject("data");

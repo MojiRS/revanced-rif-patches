@@ -175,6 +175,29 @@ public class PollModelTest {
     }
 
     @Test
+    public void endedPollFetchedAfterItsEndIsNeverStale() {
+        long stale = 2 * 60_000;
+        PollModel ended = PollModel.parse(ENDED);
+        PollModel open = PollModel.parse(OPEN);
+        long old = 10 * stale;
+        // Fetched after the end: final, however old.
+        assertTrue(ended.finalAt(ended.endMs));
+        assertFalse(PollModel.stale(ended, ended.endMs + 1, old, stale));
+        // Fetched before the end (the poll has ended since): refresh once it is stale, as for any poll.
+        assertFalse(ended.finalAt(ended.endMs - 1));
+        assertFalse(PollModel.stale(ended, ended.endMs - 1, stale - 1, stale));
+        assertTrue(PollModel.stale(ended, ended.endMs - 1, stale, stale));
+        // An open poll: exactly as before.
+        assertFalse(PollModel.stale(open, open.endMs - 1, stale - 1, stale));
+        assertTrue(PollModel.stale(open, open.endMs - 1, stale, stale));
+        // Unknown end time is never final; nothing loaded is always stale.
+        PollModel noEnd = new PollModel(ended.options, 7240, 0, null);
+        assertFalse(noEnd.finalAt(Long.MAX_VALUE));
+        assertTrue(PollModel.stale(noEnd, Long.MAX_VALUE, old, stale));
+        assertTrue(PollModel.stale(null, 0, 0, stale));
+    }
+
+    @Test
     public void pollIds() {
         assertEquals("1y71ps3", PollModel.pollId("https://www.reddit.com/poll/1y71ps3"));
         assertEquals("1y71ps3", PollModel.pollId("https://reddit.com/poll/1Y71PS3/"));

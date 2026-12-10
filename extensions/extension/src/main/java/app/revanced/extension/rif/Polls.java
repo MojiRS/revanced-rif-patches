@@ -97,6 +97,8 @@ public final class Polls {
     private static final class Poll {
         PollModel model;
         long fetchedAt;
+        /** Wall-clock time of the fetch: an ended poll fetched after its end is final (never stale). */
+        long fetchedWallMs;
         long failedAt;
         boolean inFlight;
         int version;
@@ -136,7 +138,7 @@ public final class Polls {
             long now = SystemClock.elapsedRealtime();
             if (e == null || (!e.inFlight && (e.model == null
                     ? now - e.failedAt >= RETRY_MS
-                    : now - e.fetchedAt >= STALE_MS))) {
+                    : PollModel.stale(e.model, e.fetchedWallMs, now - e.fetchedAt, STALE_MS)))) {
                 fetch(id);
             }
         } catch (Throwable t) {
@@ -340,7 +342,9 @@ public final class Polls {
             stop();
             try {
                 Poll e = CACHE.get(id);
-                if (e == null || !e.inFlight) fetch(id);
+                // An ended poll's results are final (nobody can vote any more): nothing new to show.
+                boolean done = e != null && e.model != null && e.model.finalAt(e.fetchedWallMs);
+                if (!done && (e == null || !e.inFlight)) fetch(id);
             } catch (Throwable t) {
                 Log.w(TAG, "refetch failed", t);
             }
@@ -412,6 +416,7 @@ public final class Polls {
             if (model != null) {
                 e.model = model;
                 e.fetchedAt = now;
+                e.fetchedWallMs = System.currentTimeMillis();
                 e.failedAt = 0;
                 e.version++;
             } else {

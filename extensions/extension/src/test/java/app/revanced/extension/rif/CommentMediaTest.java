@@ -408,6 +408,26 @@ public class CommentMediaTest {
     }
 
     @Test
+    public void ownLookupSkippedForTextThatCantHoldMedia() {
+        // No media reference in the body: no lookup, whatever is stored.
+        assertFalse(CommentMedia.needsOwnLookup("just words and a https://example.com link", null));
+        assertFalse(CommentMedia.needsOwnLookup("", null));
+        assertFalse(CommentMedia.needsOwnLookup("plain", new CommentMedia.Own("abc123", false, "image/png")));
+        // Body unknown: look up as before.
+        assertTrue(CommentMedia.needsOwnLookup(null, null));
+        assertTrue(CommentMedia.needsOwnLookup(null, new CommentMedia.Own("abc123", false, "image/png")));
+        // A candidate: look up...
+        String body = "look\n\n![img](abc123)";
+        assertTrue(CommentMedia.needsOwnLookup(body, null));
+        assertTrue(CommentMedia.needsOwnLookup("https://preview.redd.it/abc123.png?width=1", null));
+        // ...unless the stored answer is a real media this body still references (rotation).
+        assertFalse(CommentMedia.needsOwnLookup(body, new CommentMedia.Own("abc123", false, "image/png")));
+        // A stored answer that no longer fits the body, or "none" for a body with a candidate, is looked up again.
+        assertTrue(CommentMedia.needsOwnLookup(body, new CommentMedia.Own("zzz999", false, "image/png")));
+        assertTrue(CommentMedia.needsOwnLookup(body, CommentMedia.NO_MEDIA));
+    }
+
+    @Test
     public void editPlans() {
         assertEquals(CommentMedia.EditPlan.UNCHANGED, CommentMedia.editPlan(false, false));
         assertEquals(CommentMedia.EditPlan.KEEP, CommentMedia.editPlan(true, false));
