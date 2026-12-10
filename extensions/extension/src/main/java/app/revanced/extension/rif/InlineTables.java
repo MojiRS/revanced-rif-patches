@@ -63,6 +63,14 @@ public final class InlineTables {
     private static final String SPOILER_TAG = "spoilerx";
     /** Width of the fade at the right edge of a table that runs off it. */
     private static final float FADE_DP = 24f;
+    /** Scroll positions of the last 128 scrolled tables, by body and table number (see embedOne). */
+    private static final Map<String, Integer> SAVED_SCROLL = Collections.synchronizedMap(
+            new java.util.LinkedHashMap<String, Integer>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+                    return size() > 128;
+                }
+            });
 
     // ---- background: embed ----------------------------------------------------
 
@@ -140,7 +148,9 @@ public final class InlineTables {
             if (o instanceof URLSpan && o != popout) links.add((URLSpan) o);
             body.removeSpan(o);
         }
-        TableSpan span = new TableSpan(rows, table.columns, links);
+        // Keyed by the body's HTML and the table's number: rif renders a post's body again when its
+        // row is re-bound after scrolling far away, and the new span picks the position back up.
+        TableSpan span = new TableSpan(rows, table.columns, links, html.hashCode() + ":" + html.length() + "#" + n);
         body.replace(range[0], range[1], "￼");
         body.setSpan(span, range[0], range[0] + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         // Top priority so rif's movement method (which takes the first ClickableSpan under the
@@ -657,6 +667,7 @@ public final class InlineTables {
         // The cell's link (as rif's body renders it) for each link span in the cell texts.
         private final Map<URLSpan, URLSpan> linkOf = new IdentityHashMap<>();
 
+        private final String key;
         private int avail;
         // The table laid out for the views that scroll it (the body) and for those that can't (the
         // feed preview): the span is shared, so both are kept. The latter is also the layout when
@@ -678,9 +689,12 @@ public final class InlineTables {
         volatile int drawW;
         volatile int drawH;
 
-        TableSpan(List<List<CellData>> rows, int columns, List<URLSpan> bodyLinks) {
+        TableSpan(List<List<CellData>> rows, int columns, List<URLSpan> bodyLinks, String key) {
             this.rows = rows;
             this.columns = columns;
+            this.key = key;
+            Integer saved = SAVED_SCROLL.get(key);
+            if (saved != null) scrollX = saved;
             this.avail = defaultWidth();
             List<URLSpan> inCells = new ArrayList<>();
             for (List<CellData> row : rows) {
@@ -743,6 +757,7 @@ public final class InlineTables {
 
         void scrollTo(int x) {
             scrollX = Math.max(0, Math.min(x, maxScroll()));
+            SAVED_SCROLL.put(key, scrollX);
         }
 
         /** Height and visible width of the table in a view that scrolls it, as last built (0 before). */
