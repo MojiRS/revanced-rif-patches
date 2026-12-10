@@ -584,6 +584,10 @@ private fun BytecodePatchContext.cacheGalleries() {
         ((it as? ReferenceInstruction)?.reference as? FieldReference)
             ?.takeIf { f -> it.opcode == Opcode.IGET_OBJECT && f.type == "Ljava/lang/String;" && f.definingClass == outer }
     } ?: throw PatchException("gallery id field not found in $outer->${start.name}")
+    // The id field is private; the task class (a separate class) reads it in our result hook, so open it up.
+    proxy(outerClass).mutableClass.fields.first { it.name == idField.name && it.type == "Ljava/lang/String;" }.let {
+        it.accessFlags = (it.accessFlags and AccessFlags.PRIVATE.value.inv()) or AccessFlags.PUBLIC.value
+    }
     // v() has 3 registers: v0 and v1 are locals, p0 = v2.
     if (start.implementation!!.registerCount - 1 < 2) throw PatchException("$outer->${start.name} has no free v0/v1")
 
