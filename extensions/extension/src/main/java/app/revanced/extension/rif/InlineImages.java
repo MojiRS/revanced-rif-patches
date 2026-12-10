@@ -350,7 +350,7 @@ public final class InlineImages {
                         // already, as the image or video will (a visible link would look like
                         // it needs tapping). The link span under it still opens the link.
                         PlaceholderSpan box = new PlaceholderSpan(media.hintW, media.hintH);
-                        box.breakAfter = breakAfter(body, end);
+                        box.breakKind = breakAfter(body, end);
                         body.setSpan(box, start, end, Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
                         p.bare = true;
                         p.marker = box;
@@ -360,7 +360,7 @@ public final class InlineImages {
                         // placeholder box.
                         PlaceholderSpan box = new PlaceholderSpan(media.hintW, media.hintH);
                         body.insert(end, "\n\uFFFC");
-                        box.breakAfter = breakAfter(body, end + 2);
+                        box.breakKind = breakAfter(body, end + 2);
                         body.setSpan(box, end + 1, end + 2, Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
                         box.click = setImageClickSpan(body, box, p.link, end + 1, end + 2);
                         p.marker = box;
@@ -448,11 +448,22 @@ public final class InlineImages {
         return pos >= 0 && pos < text.length() && text.charAt(pos) != '\n';
     }
 
-    /** Inserts a line break at [pos] if {@link #needsBreakAt}; true if it did. */
-    private static boolean breakAfter(Editable text, int pos) {
-        if (!needsBreakAt(text, pos)) return false;
+    // What breakAfter() did.
+    private static final int BREAK_NONE = 0, BREAK_INSERTED = 1, BREAK_REPLACED_SPACE = 2;
+
+    /**
+     * Puts a line break at [pos] if {@link #needsBreakAt}: a single space there (the one
+     * between a link and the words after it) becomes the break, so the next line doesn't
+     * start with a space; otherwise a break is inserted.
+     */
+    private static int breakAfter(Editable text, int pos) {
+        if (!needsBreakAt(text, pos)) return BREAK_NONE;
+        if (text.charAt(pos) == ' ') {
+            text.replace(pos, pos + 1, "\n");
+            return BREAK_REPLACED_SPACE;
+        }
         text.insert(pos, "\n");
-        return true;
+        return BREAK_INSERTED;
     }
 
     private static void setSpans(Spannable text, Built built, int start, int end) {
@@ -554,8 +565,10 @@ public final class InlineImages {
         // on a line below the link.
         boolean insertLine = built != null && p.bare && built.below;
         // The line break embed() added after the box goes again with it.
-        boolean dropBreak = built == null && box.breakAfter && end < text.length()
+        boolean dropBreak = built == null && box.breakKind != BREAK_NONE && end < text.length()
                 && text.charAt(end) == '\n';
+        // What stood there before: nothing, or the space the break replaced.
+        String restored = dropBreak && box.breakKind == BREAK_REPLACED_SPACE ? " " : "";
         if ((deleteLine || insertLine || dropBreak) && !editable) return false;
 
         text.removeSpan(box);
@@ -563,7 +576,7 @@ public final class InlineImages {
         if (deleteLine) {
             if (start >= 1 && end == start + 1
                     && text.charAt(start - 1) == '\n' && text.charAt(start) == '\uFFFC') {
-                ((Editable) text).delete(start - 1, dropBreak ? end + 1 : end);
+                ((Editable) text).replace(start - 1, dropBreak ? end + 1 : end, dropBreak ? restored : "");
             } else { // not the line we inserted (shouldn't happen): take no space
                 box.collapsed = true;
                 text.setSpan(box, start, end, Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
@@ -571,7 +584,7 @@ public final class InlineImages {
             return true;
         }
         if (built == null) {
-            if (dropBreak) ((Editable) text).delete(end, end + 1);
+            if (dropBreak) ((Editable) text).replace(end, end + 1, restored);
             return true;
         }
         if (insertLine) {
@@ -592,8 +605,8 @@ public final class InlineImages {
         ImageClickSpan click; // null over a bare link
         // Its media failed and the box couldn't be removed from the text: takes no space.
         boolean collapsed;
-        // embed() put a line break right after the box (removed with it if the media fails).
-        boolean breakAfter;
+        // The line break embed() put right after the box (BREAK_*); undone if the media fails.
+        int breakKind;
 
         PlaceholderSpan(int w, int h) {
             super(box(w, h));
