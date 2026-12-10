@@ -29,7 +29,7 @@ The Morphe port of these patches can be found [here](https://github.com/MojiRS/m
 | **Explain processing videos**     | Says when a Reddit video is still processing instead of showing an error.                                                                      |
 | **Subreddit description fallback** | Shows the new Reddit description and rules in a subreddit's info when it has no Old Reddit sidebar.                                           |
 | **Video download date**            | Saved videos get the download time as their date in gallery apps.                                                                             |
-| **Reduce API calls**               | Makes rif send fewer requests to Reddit.                                                                                                      |
+| **Reduce API calls**               | Makes rif send fewer requests to Reddit. For fewer, larger pages, use "links per page" in rif's reddit web preferences.                       |
 
 For details on how each patch works and its settings, see [PATCHES.md](PATCHES.md).
 

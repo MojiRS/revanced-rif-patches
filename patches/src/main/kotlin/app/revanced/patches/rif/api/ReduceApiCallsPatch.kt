@@ -226,7 +226,7 @@ val reduceApiCallsSettingsResourcePatch = resourcePatch(
 @Suppress("unused")
 val reduceApiCallsPatch = bytecodePatch(
     name = "Reduce API calls",
-    description = "Makes rif send fewer requests to Reddit.",
+    description = "Makes rif send fewer requests to Reddit. For fewer, larger pages, use \"links per page\" in rif's reddit web preferences.",
 ) {
     compatibleWith(*RIF_COMPATIBILITY)
     dependsOn(reduceApiCallsSettingsResourcePatch, revancedSettingsPatch)

@@ -245,6 +245,18 @@ How it works: rif saves every video except v.redd.it by copying the downloaded b
 
 Cuts requests rif makes to Reddit that you don't see the result of, so rif stays well within Reddit's limits for third-party apps. Each change has its own setting (Settings → rif patches → Reduce API calls).
 
-- **Check mail in app** (every 15 minutes; rif: 5). How often rif asks Reddit for new messages while you use it. "Check mail outside app" (rif's Notifications settings) is unchanged.
+- **Check mail in app** (every 5, 15, 30 or 60 minutes; default 15; rif: 5). How often rif asks Reddit for new messages while you use it. "Check mail outside app" (rif's Notifications settings) is unchanged.
+- **Sync subscriptions hourly** (off by default). rif re-downloads your subscribed subreddits every time you open the sidebar or a feed screen; with this on, it does so at most once an hour. Subscriptions you change in rif update at once; ones changed on another device can take up to an hour to show.
+- **Reuse subreddit details** (on). rif reloads a subreddit's details (subscriber count, description) on every visit and refresh; with this on, details are reused for 30 minutes.
+- **Load link subreddits on demand** (on). Opening a post from a link no longer loads the subreddit's feed behind it; the ← arrow loads it when you tap it. Has no effect with Dual pane on.
+- **Skip duplicate requests** (on). Skips three repeats: the token refresh and retry after Reddit's permanent "blocked" page (403 HTML, no login challenge) for post and comment lookups, the second load of a profile's details and trophies when a profile opens, and re-fetching a gallery's image list when you reopen the same gallery within 10 minutes.
 
-How it works: after a listing loads, rif starts its mail check, which skips itself when the last check was under 5 minutes ago. A hook at that call lets the extension decide first: with 15, 30 or 60 selected it allows the call only when rif's own last-check time (the one the 5-minute rule uses) is that old. The background job ("Check mail outside app") calls the check directly and isn't affected.
+Page size: rif never sends a page size, so Reddit uses your account's "links per page" (rif's reddit web preferences, 1–100; set it there for fewer, larger pages; it saves when you leave that screen). Checked: with it at 10, the front page, r/pics and r/MojiTesting each returned 10 posts instead of 25. This patch has no setting for it.
+
+How it works: each change is a small hook that calls the extension before rif's own code and falls back to rif's behaviour on any error.
+
+- *Mail:* after a listing loads, rif starts its mail check, which skips itself when the last check was under 5 minutes ago. A hook at that call lets the extension decide first: with 15, 30 or 60 selected it allows the call only when rif's own last-check time (the one the 5-minute rule uses) is that old. The background job ("Check mail outside app") calls the check directly and isn't affected.
+- *Subscriptions:* the sidebar and feed screens start the sync through one gate; the hook answers "no" if the last sync (remembered per process, started when rif creates the sync task) is under an hour old.
+- *Subreddit details:* the loader's start skips the request when the same subreddit was loaded in the last 30 minutes.
+- *Link feed:* when rif opens a post from a link it adds the subreddit feed fragment and the thread fragment; the hook adds only the thread. The ← arrow opens the feed as rif does for a normal visit.
+- *Duplicates:* the request error handler skips the token refresh when the 403 is Reddit's block page; the profile's two loader sets are started once; the gallery loader returns a cached result (up to 20 galleries, 10 minutes) and stores each fresh one.
