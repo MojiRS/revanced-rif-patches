@@ -3,6 +3,7 @@ package app.revanced.extension.rif;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.BitmapRegionDecoder;
 import android.graphics.Canvas;
 import android.graphics.ImageDecoder;
 import android.graphics.Paint;
@@ -338,8 +339,10 @@ public final class InlineImages {
                         if (built == null) continue;
                         if (built.below) {
                             body.insert(end, "\n\uFFFC");
+                            breakAfter(body, end + 2);
                             setSpans(body, built, end + 1, end + 2);
                         } else {
+                            breakAfter(body, end);
                             setSpans(body, built, start, end);
                         }
                     } else if (bare) {
@@ -347,6 +350,7 @@ public final class InlineImages {
                         // already, as the image or video will (a visible link would look like
                         // it needs tapping). The link span under it still opens the link.
                         PlaceholderSpan box = new PlaceholderSpan(media.hintW, media.hintH);
+                        box.breakAfter = breakAfter(body, end);
                         body.setSpan(box, start, end, Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
                         p.bare = true;
                         p.marker = box;
@@ -356,6 +360,7 @@ public final class InlineImages {
                         // placeholder box.
                         PlaceholderSpan box = new PlaceholderSpan(media.hintW, media.hintH);
                         body.insert(end, "\n\uFFFC");
+                        box.breakAfter = breakAfter(body, end + 2);
                         body.setSpan(box, end + 1, end + 2, Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
                         box.click = setImageClickSpan(body, box, p.link, end + 1, end + 2);
                         p.marker = box;
@@ -432,6 +437,22 @@ public final class InlineImages {
         // Off the link span (or an album, for its arrows) the image needs its own tap handler.
         ImageClickSpan click = multiImage || !bare ? new ImageClickSpan(image, link) : null;
         return new Built(image, click, !bare);
+    }
+
+    /**
+     * True if a line break should follow media that ends at [pos]: there is text after it
+     * that isn't already on a new line. Text from the same paragraph would otherwise sit
+     * beside the bottom of an image narrower than the screen.
+     */
+    static boolean needsBreakAt(CharSequence text, int pos) {
+        return pos >= 0 && pos < text.length() && text.charAt(pos) != '\n';
+    }
+
+    /** Inserts a line break at [pos] if {@link #needsBreakAt}; true if it did. */
+    private static boolean breakAfter(Editable text, int pos) {
+        if (!needsBreakAt(text, pos)) return false;
+        text.insert(pos, "\n");
+        return true;
     }
 
     private static void setSpans(Spannable text, Built built, int start, int end) {
@@ -532,21 +553,27 @@ public final class InlineImages {
         // A bare link that turned out to be a video (an imgur album holding one): it goes
         // on a line below the link.
         boolean insertLine = built != null && p.bare && built.below;
-        if ((deleteLine || insertLine) && !editable) return false;
+        // The line break embed() added after the box goes again with it.
+        boolean dropBreak = built == null && box.breakAfter && end < text.length()
+                && text.charAt(end) == '\n';
+        if ((deleteLine || insertLine || dropBreak) && !editable) return false;
 
         text.removeSpan(box);
         if (box.click != null) text.removeSpan(box.click);
         if (deleteLine) {
             if (start >= 1 && end == start + 1
                     && text.charAt(start - 1) == '\n' && text.charAt(start) == '\uFFFC') {
-                ((Editable) text).delete(start - 1, end);
+                ((Editable) text).delete(start - 1, dropBreak ? end + 1 : end);
             } else { // not the line we inserted (shouldn't happen): take no space
                 box.collapsed = true;
                 text.setSpan(box, start, end, Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
             }
             return true;
         }
-        if (built == null) return true;
+        if (built == null) {
+            if (dropBreak) ((Editable) text).delete(end, end + 1);
+            return true;
+        }
         if (insertLine) {
             ((Editable) text).insert(end, "\n\uFFFC");
             start = end + 1;
@@ -565,6 +592,8 @@ public final class InlineImages {
         ImageClickSpan click; // null over a bare link
         // Its media failed and the box couldn't be removed from the text: takes no space.
         boolean collapsed;
+        // embed() put a line break right after the box (removed with it if the media fails).
+        boolean breakAfter;
 
         PlaceholderSpan(int w, int h) {
             super(box(w, h));
@@ -1485,14 +1514,181 @@ public final class InlineImages {
             Drawable animated = decodeAnimated(data);
             if (animated != null) return animated;
         }
-        int[] shown = new int[2];
-        Bitmap bmp = decodeScaled(data, shown);
-        if (bmp == null) return null;
-        BitmapDrawable bd = new BitmapDrawable(Resources.getSystem(), bmp);
-        bd.setFilterBitmap(true);
-        // The on-screen size; a smaller bitmap (not upscaled) is stretched to it when drawn.
-        bd.setBounds(0, 0, shown[0], shown[1]);
-        return bd;
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+        int w = bounds.outWidth, h = bounds.outHeight;
+
+        // The on-screen size (no upscaling when decoding: the drawable stretches the bitmap
+        // when drawn, which looks the same and takes a fraction of the memory), then
+        // what the memory budget allows of that.
+        int[] shown = outSize(w, h);
+        int[] want = shown[0] >= w ? new int[]{w, h} : shown;
+        int[] dec = budgetSize(want[0], want[1], MAX_DECODE_PIXELS);
+
+        Drawable d = null;
+        if (dec[1] > MAX_STRIP_HEIGHT) d = decodeStrips(data, w, h, dec[0], dec[1], shown);
+        if (d == null) {
+            Bitmap bmp = decodeScaled(data, w, h, dec[0], dec[1]);
+            if (bmp == null) return null;
+            BitmapDrawable bd = new BitmapDrawable(Resources.getSystem(), bmp);
+            bd.setFilterBitmap(true);
+            bd.setBounds(0, 0, shown[0], shown[1]);
+            d = bd;
+        }
+        return d;
+    }
+
+    // Android <= 8's OpenGL HWUI draws no bitmap taller than GL_MAX_TEXTURE_SIZE (4096 on
+    // old GPUs), so a taller image is kept as strips of at most this height.
+    static final int MAX_STRIP_HEIGHT = 2048;
+    // About 24 MB as ARGB_8888. Larger images are decoded smaller and stretched when drawn;
+    // Android 9+ refuses to draw a bitmap over 100 MB ("trying to draw too large bitmap").
+    static final long MAX_DECODE_PIXELS = 6_000_000L;
+
+    /**
+     * [w] x [h] scaled down (aspect ratio kept) to at most [maxPixels] pixels; as is if it
+     * already is.
+     */
+    static int[] budgetSize(int w, int h, long maxPixels) {
+        if (w <= 0 || h <= 0 || (long) w * h <= maxPixels) return new int[]{w, h};
+        double scale = Math.sqrt((double) maxPixels / ((double) w * h));
+        int bw = Math.max(1, (int) Math.floor(w * scale));
+        int bh = Math.max(1, (int) Math.floor(h * scale));
+        // Guard against floating-point rounding.
+        while ((long) bw * bh > maxPixels && bh > 1) bh--;
+        return new int[]{bw, bh};
+    }
+
+    /**
+     * Row edges that cut [totalH] rows into the fewest strips of at most [maxStripH] rows,
+     * as equal as possible: n + 1 values from 0 to [totalH], strip i is edges[i]..edges[i+1].
+     */
+    static int[] stripEdges(int totalH, int maxStripH) {
+        int n = Math.max(1, (totalH + maxStripH - 1) / maxStripH);
+        int[] edges = new int[n + 1];
+        for (int i = 0; i <= n; i++) edges[i] = (int) ((long) totalH * i / n);
+        return edges;
+    }
+
+    /** The source row (of [srcH]) matching row [row] of a [dstH]-row decode of it. */
+    static int sourceRow(int row, int srcH, int dstH) {
+        return (int) Math.min(srcH, ((long) row * srcH + dstH / 2) / dstH);
+    }
+
+    /**
+     * Decodes [data] (w x h) as stacked strip bitmaps of the decoded size [dw] x [dh],
+     * drawn to [shown]. Each strip comes from one region decode, so nothing the size of the
+     * whole image is held (only if the format can't be region-decoded: then it is decoded
+     * whole and cut). Null if that fails too: the caller decodes it in one piece.
+     */
+    private static Drawable decodeStrips(byte[] data, int w, int h, int dw, int dh, int[] shown) {
+        int[] edges = stripEdges(dh, MAX_STRIP_HEIGHT);
+        Bitmap[] strips = new Bitmap[edges.length - 1];
+        try {
+            BitmapRegionDecoder region = null;
+            try {
+                region = BitmapRegionDecoder.newInstance(data, 0, data.length, false);
+            } catch (Throwable ignored) {
+                // a format it can't do (GIF, BMP): decoded whole below
+            }
+            Bitmap whole = null;
+            if (region == null || region.getWidth() != w || region.getHeight() != h) {
+                if (region != null) region.recycle();
+                region = null;
+                whole = decodeScaled(data, w, h, dw, dh);
+                if (whole == null) return null;
+            }
+            try {
+                for (int i = 0; i < strips.length; i++) {
+                    int stripH = edges[i + 1] - edges[i];
+                    Bitmap strip;
+                    if (region != null) {
+                        int y0 = sourceRow(edges[i], h, dh);
+                        int y1 = i == strips.length - 1 ? h : Math.max(y0 + 1, sourceRow(edges[i + 1], h, dh));
+                        BitmapFactory.Options opts = new BitmapFactory.Options();
+                        opts.inSampleSize = sampleSize(w, dw);
+                        Bitmap part = region.decodeRegion(new Rect(0, y0, w, y1), opts);
+                        if (part == null) throw new IllegalStateException("region decode gave nothing");
+                        strip = part;
+                        if (part.getWidth() != dw || part.getHeight() != stripH) {
+                            strip = Bitmap.createScaledBitmap(part, dw, stripH, true);
+                            if (strip != part) part.recycle();
+                        }
+                    } else {
+                        strip = Bitmap.createBitmap(whole, 0, edges[i], dw, stripH);
+                    }
+                    strips[i] = immutable(strip);
+                }
+            } finally {
+                if (region != null) region.recycle();
+                if (whole != null) whole.recycle();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "strip decode failed, decoding in one piece", t);
+            for (Bitmap b : strips) if (b != null) b.recycle();
+            return null;
+        }
+        StripDrawable d = new StripDrawable(strips, edges);
+        d.setBounds(0, 0, shown[0], shown[1]);
+        return d;
+    }
+
+    /**
+     * A tall image kept as stacked bitmaps (see {@link #MAX_STRIP_HEIGHT}), stretched to the
+     * drawable's bounds like a BitmapDrawable with filtering on. The strips' row edges are
+     * in decoded pixels; each is drawn between the same rounded edges as its neighbour,
+     * so no seam or gap shows.
+     */
+    static final class StripDrawable extends Drawable {
+        private final Bitmap[] strips;
+        private final int[] edges;
+        private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Rect dst = new Rect();
+
+        StripDrawable(Bitmap[] strips, int[] edges) {
+            this.strips = strips;
+            this.edges = edges;
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            int total = edges[edges.length - 1];
+            if (b.isEmpty() || total <= 0) return;
+            int bh = b.height();
+            for (int i = 0; i < strips.length; i++) {
+                dst.set(b.left, b.top + (int) ((long) bh * edges[i] / total),
+                        b.right, i == strips.length - 1 ? b.bottom : b.top + (int) ((long) bh * edges[i + 1] / total));
+                canvas.drawBitmap(strips[i], null, dst, paint);
+            }
+        }
+
+        @Override
+        public int getIntrinsicWidth() {
+            return strips[0].getWidth();
+        }
+
+        @Override
+        public int getIntrinsicHeight() {
+            return edges[edges.length - 1];
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter filter) {
+            paint.setColorFilter(filter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
     }
 
     @android.annotation.TargetApi(28) // only called under an SDK_INT >= P check
@@ -1517,7 +1713,10 @@ public final class InlineImages {
                     shown[0] = out[0];
                     shown[1] = out[1];
                     // Only ever shrink while decoding: upscaling is left to drawing (below).
-                    if (out[0] < size.getWidth()) decoder.setTargetSize(out[0], out[1]);
+                    // Within the memory budget (Skia tiles tall images itself: no strips).
+                    int[] want = out[0] < size.getWidth() ? out : new int[]{size.getWidth(), size.getHeight()};
+                    int[] dec = budgetSize(want[0], want[1], MAX_DECODE_PIXELS);
+                    if (dec[0] < size.getWidth()) decoder.setTargetSize(dec[0], dec[1]);
                 }
             });
             if (shown[0] > 0 && shown[1] > 0) d.setBounds(0, 0, shown[0], shown[1]);
@@ -1529,28 +1728,17 @@ public final class InlineImages {
     }
 
     /**
-     * Decodes [data] at most at its on-screen size, which goes into [shown] (width,
-     * height). An image smaller than that is decoded at its own size, not upscaled: the
-     * drawable stretches it when drawn, which looks the same and takes a fraction of the
-     * memory (a 500 px image shown 1000 px wide: a quarter).
+     * Decodes [data] (native size srcW x srcH) as one bitmap of exactly outW x outH
+     * (never larger than native: the drawable stretches it when drawn).
      */
-    private static Bitmap decodeScaled(byte[] data, int[] shown) {
-        BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
-
-        int[] out = outSize(bounds.outWidth, bounds.outHeight);
-        int outW = out[0], outH = out[1];
-        shown[0] = outW;
-        shown[1] = outH;
-        if (outW >= bounds.outWidth) {
-            // Shown at its own size or larger: decode as is (immutable, so HWUI caches it).
+    private static Bitmap decodeScaled(byte[] data, int srcW, int srcH, int outW, int outH) {
+        if (outW >= srcW) {
+            // Native size: decode as is (immutable, so HWUI caches it).
             return BitmapFactory.decodeByteArray(data, 0, data.length);
         }
 
         BitmapFactory.Options opts = new BitmapFactory.Options();
-        opts.inSampleSize = sampleSize(bounds.outWidth, outW);
+        opts.inSampleSize = sampleSize(srcW, outW);
         Bitmap decoded = BitmapFactory.decodeByteArray(data, 0, data.length, opts);
         if (decoded == null) return null;
         if (decoded.getWidth() == outW && decoded.getHeight() == outH) return decoded;
@@ -1578,27 +1766,28 @@ public final class InlineImages {
     /**
      * Target on-screen size for an image of native size w x h. With "scale to fit"
      * on, fill the comment width (up- or down-scaling). With it off, keep native
-     * size, only downscaling images wider than the comment. Height is always capped.
-     * The optional width and height limits (settings) shrink both caps; with both on,
-     * whichever is tighter for this image's shape wins, aspect ratio kept.
+     * size, only downscaling images wider than the comment. Height has no fixed cap (a tall
+     * image fills the width; I-72). The optional width and height limits (settings) cap
+     * the width and the height; with both on, whichever is tighter for this image's shape
+     * wins, aspect ratio kept.
      */
     static int[] outSize(int w, int h) {
         if (w <= 0 || h <= 0) return new int[]{Math.max(1, w), Math.max(1, h)};
-        return fitSize(w, h, targetWidth(), maxHeight(),
+        return fitSize(w, h, targetWidth(),
                 Resources.getSystem().getDisplayMetrics().heightPixels,
                 Settings.inlineMaxWidthPercent(), Settings.inlineMaxHeightPercent(),
                 Settings.scaleInlineImages());
     }
 
     /**
-     * {@link #outSize} without Android: [targetW] is the full comment width, [maxH] the
-     * fixed height cap, [screenH] the screen height; a percent of 0 means that limit is off.
+     * {@link #outSize} without Android: [targetW] is the full comment width, [screenH] the
+     * screen height; a percent of 0 means that limit is off (no height limit: any height).
      */
-    static int[] fitSize(int w, int h, int targetW, int maxH, int screenH,
+    static int[] fitSize(int w, int h, int targetW, int screenH,
                          int widthPct, int heightPct, boolean scale) {
         if (w <= 0 || h <= 0) return new int[]{Math.max(1, w), Math.max(1, h)};
         if (widthPct > 0) targetW = Math.max(1, Math.round(targetW * widthPct / 100f));
-        if (heightPct > 0) maxH = Math.min(maxH, Math.max(1, Math.round(screenH * heightPct / 100f)));
+        int maxH = heightPct > 0 ? Math.max(1, Math.round(screenH * heightPct / 100f)) : Integer.MAX_VALUE;
         int outW, outH;
         if (scale || w > targetW) {
             outW = targetW;
@@ -1619,10 +1808,6 @@ public final class InlineImages {
     static int targetWidth() {
         Resources res = Resources.getSystem();
         return Math.max(1, res.getDisplayMetrics().widthPixels - dp(res, 24));
-    }
-
-    private static int maxHeight() {
-        return Resources.getSystem().getDisplayMetrics().widthPixels * 2;
     }
 
     private static boolean isGif(byte[] data) {
