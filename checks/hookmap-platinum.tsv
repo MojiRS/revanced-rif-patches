@@ -41,9 +41,13 @@ com.andrewshu.android.reddit.user.c$c.d:(Landroid/view/Menu;)V	PostToProfile.pro
 com.andrewshu.android.reddit.user.c$c.d:(Landroid/view/Menu;)V	PostToProfile.profileOwn:(Z)V	1
 com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.LegacyYouTubePlayerView.setCustomPlayerUi:(Landroid/view/View;)V	YouTubePlayerControls.onPlayerUi:(Landroid/view/ViewGroup;Landroid/view/View;)V	1
 d.c.d:(Landroid/content/Context;Ljava/lang/String;)Landroid/content/Intent;	ImageHosting.pickerIntent:(Landroid/content/Intent;)Landroid/content/Intent;	1
+d4.f.Y2:(Landroid/view/View;Landroid/os/Bundle;)V	ReduceApiCalls.allowSubscriptionSync:(Z)Z	1
 d4.i.V:(Ld4/o;I)V	RandomSubreddit.pickerLabel:(Ljava/lang/String;I)Ljava/lang/String;	1
 d4.i.X:()V	RandomSubreddit.addPickerRow:(Ljava/util/ArrayList;)V	1
 d4.n.i0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/things/objects/RedditThing;	CommentMedia.aboutStream:(Ljava/io/InputStream;)Ljava/io/InputStream;	1
+d4.n.i0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/things/objects/RedditThing;	ReduceApiCalls.aboutLoaded:(Ljava/lang/String;)V	1
+d4.n.s:()V	ReduceApiCalls.skipAboutLoad:(Ljava/lang/String;)Z	1
+d4.x.<init>:(Landroid/content/Context;)V	ReduceApiCalls.subscriptionSyncStarted:(Landroid/content/Context;)V	1
 f5.g.p:(Lf5/h;Lcom/andrewshu/android/reddit/things/objects/ThreadThing;Lc5/r0;)V	InlineImages.attach:(Landroid/widget/TextView;)V	1
 f5.n.S6:(Lo0/c;)V	RedditBlocks.handle:(Ljava/lang/Object;Landroid/content/Context;)Z	1
 f5.u.C:(Landroid/widget/TextView;Landroid/view/View;)V	Polls.bind:(Landroid/widget/TextView;)V	1

@@ -2,7 +2,11 @@ package app.revanced.extension.rif;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 import android.util.Log;
+
+import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Entry points of the "Reduce API calls" patch. Each one is called from a hook in rif and returns
@@ -14,6 +18,76 @@ public final class ReduceApiCalls {
     private static final String TAG = "RifApiCalls";
 
     private ReduceApiCalls() {}
+
+    // ---- Subscription sync (the picker fragment's onViewCreated, and the sync task's constructor) ----
+
+    // Account -> when its last sync started (elapsedRealtime). Per process on purpose: the first
+    // sync after a start always runs, so a restart is the way to sync now.
+    private static final ConcurrentHashMap<String, Long> LAST_SYNC = new ConcurrentHashMap<>();
+
+    /**
+     * Whether rif's "start a subscription sync" check may go ahead. {@code rifWants} is what rif decided
+     * (logged in); it is returned unchanged when false, when the setting is off, or when the account is unknown.
+     */
+    public static boolean allowSubscriptionSync(boolean rifWants) {
+        try {
+            if (!rifWants || !Settings.apiSubscriptionsHourly()) return rifWants;
+            String account = account();
+            if (account == null) return rifWants;
+            return ApiThrottle.allowSync(LAST_SYNC.get(account), SystemClock.elapsedRealtime(), ApiThrottle.SYNC_INTERVAL_MS);
+        } catch (Throwable t) {
+            Log.w(TAG, "subscription sync check failed", t);
+            return rifWants;
+        }
+    }
+
+    /** Called when a fresh sync is created (drawer, login, account switch, reset): stamps the account. */
+    public static void subscriptionSyncStarted(Context ctx) {
+        try {
+            String account = account(ctx);
+            if (account != null) LAST_SYNC.put(account, SystemClock.elapsedRealtime());
+        } catch (Throwable t) {
+            Log.w(TAG, "subscription sync stamp failed", t);
+        }
+    }
+
+    private static String account() {
+        return account(Settings.context());
+    }
+
+    private static String account(Context ctx) {
+        if (ctx == null) return null;
+        String name = RedditApi.userName(ctx);
+        return name == null || name.length() == 0 ? null : name;
+    }
+
+    // ---- Subreddit about.json (the about loader's onPreExecute and its response parser) ----
+
+    private static final ConcurrentHashMap<String, Long> ABOUT_LOADED = new ConcurrentHashMap<>();
+    private static final int ABOUT_CAP = 200;
+
+    /** True when this subreddit's about info was loaded less than 30 minutes ago, so rif's load can be cancelled. */
+    public static boolean skipAboutLoad(String name) {
+        try {
+            if (name == null || !Settings.apiSubredditInfo30Min()) return false;
+            return ApiThrottle.isFresh(ABOUT_LOADED.get(name.toLowerCase(Locale.ROOT)), SystemClock.elapsedRealtime(),
+                    ApiThrottle.ABOUT_TTL_MS);
+        } catch (Throwable t) {
+            Log.w(TAG, "about check failed", t);
+            return false;
+        }
+    }
+
+    /** Called when an about reply arrives (rif parses only successful ones): starts the 30 minutes. */
+    public static void aboutLoaded(String name) {
+        try {
+            if (name == null) return;
+            if (ABOUT_LOADED.size() >= ABOUT_CAP) ABOUT_LOADED.clear();
+            ABOUT_LOADED.put(name.toLowerCase(Locale.ROOT), SystemClock.elapsedRealtime());
+        } catch (Throwable t) {
+            Log.w(TAG, "about stamp failed", t);
+        }
+    }
 
     // ---- In-app mail check (b5.r0.c7 / c5.r0.R6 before CheckMailService.m()) ----
 

@@ -27,6 +27,27 @@ final class ApiThrottle {
         }
     }
 
+    static final long SYNC_INTERVAL_MS = 60L * 60_000L;
+    static final long ABOUT_TTL_MS = 30L * 60_000L;
+
+    /**
+     * Whether a fresh subscription sync may start: none yet in this process for the account
+     * ({@code last == null}), or the last one is at least an hour old. A clock that went backwards
+     * (negative age) counts as old, so a sync is never blocked for long.
+     */
+    static boolean allowSync(Long last, long now, long intervalMs) {
+        if (last == null) return true;
+        long age = now - last;
+        return age < 0 || age >= intervalMs;
+    }
+
+    /** Whether something fetched at {@code at} (null: never) is still fresh at {@code now}, for a {@code ttlMs} lifetime. */
+    static boolean isFresh(Long at, long now, long ttlMs) {
+        if (at == null) return false;
+        long age = now - at;
+        return age >= 0 && age < ttlMs;
+    }
+
     /**
      * Whether the in-app mail check may run. At 5 minutes or less rif's own gate in
      * CheckMailService.k() applies, so we let it through. Otherwise the last check (rif's stamp,

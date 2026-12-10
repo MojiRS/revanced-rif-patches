@@ -92,4 +92,30 @@ public class ApiThrottleTest {
         assertEquals("/", ApiThrottle.pathOf("https://oauth.reddit.com/"));
         assertNull(ApiThrottle.pathOf("https://oauth.reddit.com"));
     }
+
+    @Test
+    public void syncRunsOnceThenHourly() {
+        long h = ApiThrottle.SYNC_INTERVAL_MS;
+        assertTrue(ApiThrottle.allowSync(null, 5 * h, h));
+        assertFalse(ApiThrottle.allowSync(10 * MIN, 10 * MIN, h));
+        assertFalse(ApiThrottle.allowSync(0L, 59 * MIN, h));
+        assertTrue(ApiThrottle.allowSync(0L, 60 * MIN, h));
+        assertTrue(ApiThrottle.allowSync(0L, 61 * MIN, h));
+    }
+
+    @Test
+    public void aClockGoingBackwardsAllowsTheSync() {
+        assertTrue(ApiThrottle.allowSync(100 * MIN, 50 * MIN, ApiThrottle.SYNC_INTERVAL_MS));
+    }
+
+    @Test
+    public void freshnessWindow() {
+        long ttl = ApiThrottle.ABOUT_TTL_MS;
+        assertFalse(ApiThrottle.isFresh(null, 10 * MIN, ttl));
+        assertTrue(ApiThrottle.isFresh(0L, 0, ttl));
+        assertTrue(ApiThrottle.isFresh(0L, 29 * MIN, ttl));
+        assertFalse(ApiThrottle.isFresh(0L, 30 * MIN, ttl));
+        assertFalse(ApiThrottle.isFresh(0L, 31 * MIN, ttl));
+        assertFalse(ApiThrottle.isFresh(10 * MIN, 5 * MIN, ttl)); // clock went back: not fresh
+    }
 }

@@ -1,6 +1,7 @@
 package app.revanced.patches.rif.api
 
 import app.revanced.patcher.extensions.ExternalLabel
+import app.revanced.patcher.extensions.InstructionExtensions.addInstructions
 import app.revanced.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.revanced.patcher.extensions.InstructionExtensions.getInstruction
 import app.revanced.patcher.extensions.InstructionExtensions.instructions
@@ -25,6 +26,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
+import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import com.android.tools.smali.dexlib2.AccessFlags
 
 private const val EXTENSION = "Lapp/revanced/extension/rif/ReduceApiCalls;"
@@ -61,6 +63,45 @@ private fun Method.hasConstString(value: String) = implementation?.instructions?
     it.opcode == Opcode.CONST_STRING && ((it as ReferenceInstruction).reference as StringReference).string == value
 } == true
 
+private const val SYNC_ERROR = "Error reading My reddits from JSON; not logged in?"
+private const val ABOUT_ERROR = "Error reading a Reddit from JSON. Invalid subreddit?"
+
+// The about loader's onPreExecute `()V` (free c4.n.s, Platinum d4.n.s): cancels the task for a null or special
+// name (popular, all, random...) through `h0(String)Z`. The class is the one holding the about parser, found
+// by its "Invalid subreddit?" string (a copy of the Reddit image hosting patch's shape, not imported from it).
+internal val aboutLoaderStartFingerprint = fingerprint {
+    returns("V")
+    parameters()
+    custom { method, classDef ->
+        classDef.methods.any { it.hasConstString(ABOUT_ERROR) } && method.specialNameGate() >= 0
+    }
+}
+
+// That class's response parser `(InputStream)RedditThing` (free c4.n.i0, Platinum d4.n.i0).
+internal val aboutLoaderParserFingerprint = fingerprint {
+    returns("Lcom/andrewshu/android/reddit/things/objects/RedditThing;")
+    parameters("Ljava/io/InputStream;")
+    custom { method, _ -> method.hasConstString(ABOUT_ERROR) }
+}
+
+/**
+ * Index of the `if-eqz` that follows `invoke-static {name}, <this class>->h0(String)Z` and its `move-result`
+ * in the about loader's start method, or -1.
+ */
+private fun Method.specialNameGate(): Int {
+    val code = implementation?.instructions?.toList() ?: return -1
+    for (i in 0 until code.size - 2) {
+        val ref = (code[i] as? ReferenceInstruction)?.reference as? MethodReference ?: continue
+        if (code[i].opcode == Opcode.INVOKE_STATIC && ref.definingClass == definingClass &&
+            ref.returnType == "Z" && ref.parameterTypes.toList() == listOf("Ljava/lang/String;") &&
+            code[i + 1].opcode == Opcode.MOVE_RESULT && code[i + 2].opcode == Opcode.IF_EQZ
+        ) {
+            return i + 2
+        }
+    }
+    return -1
+}
+
 private const val OKHTTP_RESPONSE = "Lokhttp3/e0;"
 
 /** The rif patches screen's "Reduce API calls" category. */
@@ -88,6 +129,21 @@ val reduceApiCallsSettingsResourcePatch = resourcePatch(
                     summary = "%s while rif is open",
                 ),
             )
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "API_SUBSCRIPTIONS_HOURLY",
+                    "Sync subscriptions hourly",
+                    summary = "Subscriptions changed on other devices can take up to an hour to show.",
+                    default = false,
+                ),
+            )
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "API_SUBREDDIT_INFO_30MIN",
+                    "Reuse subreddit details",
+                    summary = "Subscriber counts can be up to 30 minutes old.",
+                ),
+            )
             category.appendChild(doc.checkBoxPreference("API_SKIP_DUPLICATES", "Skip duplicate requests"))
         }
     }
@@ -105,6 +161,8 @@ val reduceApiCallsPatch = bytecodePatch(
     execute {
         reduceInAppMailChecks()
         skipBlockedRetries()
+        throttleSubscriptionSync()
+        reuseSubredditInfo()
     }
 }
 
@@ -213,6 +271,91 @@ private fun BytecodePatchContext.skipBlockedRetries() {
             iput-boolean v0, p0, ${flag.definingClass}->${flag.name}:Z
             :go
             nop
+        """,
+    )
+}
+
+/**
+ * Subscription sync (`c4.x`, free; `d4.x` Platinum). Gate: in the picker fragment's `onViewCreated`
+ * (the `(View, Bundle)V` method that does `new-instance <sync class>`), the `if-eqz` after rif's
+ * "logged in" `move-result` gets that result passed through the extension. Stamp: the sync's one-argument
+ * constructor (the one drawer, login, account switch and reset all use) tells the extension a sync started.
+ */
+private fun BytecodePatchContext.throttleSubscriptionSync() {
+    val syncClass = classes.singleOrNull { c -> c.methods.any { it.hasConstString(SYNC_ERROR) } }
+        ?: throw PatchException("subscription sync class not found")
+    val constructor = proxy(syncClass).mutableClass.methods.singleOrNull {
+        it.name == "<init>" && it.parameterTypes.toList() == listOf("Landroid/content/Context;")
+    } ?: throw PatchException("${syncClass.type}.<init>(Context) not found")
+
+    // The gate: new-instance <sync class> preceded by `move-result vX; if-eqz vX`.
+    var gate: Pair<Method, Int>? = null
+    for (c in classes) {
+        for (m in c.methods) {
+            if (m.returnType != "V" || m.parameterTypes.toList() != listOf("Landroid/view/View;", "Landroid/os/Bundle;")) continue
+            val code = m.implementation?.instructions?.toList() ?: continue
+            val n = code.indexOfFirst {
+                it.opcode == Opcode.NEW_INSTANCE && ((it as ReferenceInstruction).reference as TypeReference).type == syncClass.type
+            }
+            if (n < 2) continue
+            if (code[n - 1].opcode != Opcode.IF_EQZ || code[n - 2].opcode != Opcode.MOVE_RESULT) continue
+            if (gate != null) throw PatchException("more than one subscription sync start found")
+            gate = m to (n - 1)
+        }
+    }
+    val (gateMethod, ifIndex) = gate ?: throw PatchException("subscription sync gate not found")
+    val mutable = proxy(classes.first { it.type == gateMethod.definingClass }).mutableClass.methods.first {
+        it.name == gateMethod.name && it.parameterTypes == gateMethod.parameterTypes
+    }
+    val register = (mutable.implementation!!.instructions.toList()[ifIndex] as OneRegisterInstruction).registerA
+    mutable.addInstructions(
+        ifIndex,
+        """
+            invoke-static { v$register }, $EXTENSION->allowSubscriptionSync(Z)Z
+            move-result v$register
+        """,
+    )
+
+    constructor.addInstructions(
+        0,
+        "invoke-static { p1 }, $EXTENSION->subscriptionSyncStarted(Landroid/content/Context;)V",
+    )
+}
+
+/**
+ * Subreddit about.json. rif's load cancels itself for special names; we add "fetched recently" to that test
+ * (`skipAboutLoad(name)`, only when rif didn't cancel already), and note each reply the parser gets.
+ */
+private fun BytecodePatchContext.reuseSubredditInfo() {
+    val start = aboutLoaderStartFingerprint.method
+    val code = start.implementation!!.instructions.toList()
+    val ifIndex = start.specialNameGate()
+    val nameField = code.firstNotNullOfOrNull {
+        ((it as? ReferenceInstruction)?.reference as? FieldReference)
+            ?.takeIf { f -> it.opcode == Opcode.IGET_OBJECT && f.type == "Ljava/lang/String;" && f.definingClass == start.definingClass }
+    } ?: throw PatchException("subreddit name field not found in ${start.definingClass}->${start.name}")
+    // The gate's register holds h0's result; v0 is what the name was loaded into, which is dead after the call.
+    val gateRegister = (code[ifIndex] as OneRegisterInstruction).registerA
+    val originalGate = start.getInstruction(ifIndex)
+    start.addInstructionsWithLabels(
+        ifIndex,
+        """
+            if-nez v$gateRegister, :keep
+            iget-object v$gateRegister, p0, ${nameField.definingClass}->${nameField.name}:Ljava/lang/String;
+            invoke-static { v$gateRegister }, $EXTENSION->skipAboutLoad(Ljava/lang/String;)Z
+            move-result v$gateRegister
+        """,
+        ExternalLabel("keep", originalGate),
+    )
+
+    val parser = aboutLoaderParserFingerprint.method
+    // 5 registers, p0 = this: v0 is a local and free at entry.
+    if (parser.implementation!!.registerCount - 3 < 1) throw PatchException("${parser.definingClass}->${parser.name} has no free v0")
+    parser.addInstructions(
+        0,
+        """
+            iget-object v0, p0, ${nameField.definingClass}->${nameField.name}:Ljava/lang/String;
+            invoke-static { v0 }, $EXTENSION->aboutLoaded(Ljava/lang/String;)V
         """,
     )
 }

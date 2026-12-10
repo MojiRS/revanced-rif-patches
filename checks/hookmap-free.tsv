@@ -4,9 +4,13 @@
 androidx.preference.SeekBarPreference$a.onProgressChanged:(Landroid/widget/SeekBar;IZ)V	StepSeekBarPreference.snap:(Ljava/lang/Object;Landroid/widget/SeekBar;IZ)I	1
 b5.r0.c7:(Lo0/c;Ljava/util/List;)V	ReduceApiCalls.allowInAppMailCheck:()Z	1
 b5.y0.P:(Ljava/io/InputStream;)V	RedditBlocks.inspect:(Ljava/lang/Object;Ljava/io/InputStream;)Ljava/io/InputStream;	1
+c4.f.j3:(Landroid/view/View;Landroid/os/Bundle;)V	ReduceApiCalls.allowSubscriptionSync:(Z)Z	1
 c4.i.p:(Lc4/o;I)V	RandomSubreddit.pickerLabel:(Ljava/lang/String;I)Ljava/lang/String;	1
 c4.i.r:()V	RandomSubreddit.addPickerRow:(Ljava/util/ArrayList;)V	1
 c4.n.i0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/things/objects/RedditThing;	CommentMedia.aboutStream:(Ljava/io/InputStream;)Ljava/io/InputStream;	1
+c4.n.i0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/things/objects/RedditThing;	ReduceApiCalls.aboutLoaded:(Ljava/lang/String;)V	1
+c4.n.s:()V	ReduceApiCalls.skipAboutLoad:(Ljava/lang/String;)Z	1
+c4.x.<init>:(Landroid/content/Context;)V	ReduceApiCalls.subscriptionSyncStarted:(Landroid/content/Context;)V	1
 com.andrewshu.android.reddit.MainActivity.l1:()V	ShareLinks.interceptIntent:(Landroid/app/Activity;)Z	1
 com.andrewshu.android.reddit.RedditIsFunApplication.onCreate:()V	AdSettings.keepProEnabled:(Landroid/content/Context;)V	1
 com.andrewshu.android.reddit.RedditIsFunApplication.onCreate:()V	Settings.init:(Landroid/content/Context;)V	1
