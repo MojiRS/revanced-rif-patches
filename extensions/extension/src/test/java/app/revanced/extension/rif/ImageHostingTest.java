@@ -238,6 +238,7 @@ public class ImageHostingTest {
                 "content://media/9", null, "video/mp4", "https://reddit-uploaded-media.s3.amazonaws.com/p1", now);
         v.submitted = true;
         v.gif = true;
+        v.wsUrl = "wss://k8s-lb.wss.redditmedia.com/abc?m=xyz";
         java.util.List<ImageHosting.Asset> back = ImageHosting.assetsFromJson(
                 ImageHosting.assetsToJson(java.util.Collections.singletonList(v)), null);
         assertEquals(1, back.size());
@@ -250,6 +251,12 @@ public class ImageHostingTest {
         assertEquals(now, r.uploadedAtMs);
         assertTrue(r.submitted);
         assertTrue(r.gif);
+        assertEquals("wss://k8s-lb.wss.redditmedia.com/abc?m=xyz", r.wsUrl);
+        // an old record has no "ws"
+        v.wsUrl = null;
+        assertNull(ImageHosting.assetsFromJson(
+                ImageHosting.assetsToJson(java.util.Collections.singletonList(v)), null).get(0).wsUrl);
+        assertNull(ImageHosting.assetsFromJson("[{\"id\":\"x\",\"url\":\"u\"}]", null).get(0).wsUrl);
         assertEquals(0, ImageHosting.assetsFromJson("not json", null).size());
         assertEquals(0, ImageHosting.assetsFromJson("[{\"id\":\"x\"}, 5]", null).size());
     }
@@ -354,5 +361,18 @@ public class ImageHostingTest {
         JSONObject data = reply.getJSONObject("json").getJSONObject("data");
         assertEquals("t3_2", data.getString("name"));
         assertEquals(0, reply.getJSONObject("json").getJSONArray("errors").length());
+    }
+
+    @Test
+    public void theLeaseAndTheSubmitReplyCarryTheWebsocketUrl() throws Exception {
+        String lease = "{\"args\":{\"action\":\"//a.s3.amazonaws.com\",\"fields\":[{\"name\":\"k\",\"value\":\"v\"}]},"
+                + "\"asset\":{\"asset_id\":\"id1\",\"websocket_url\":\"wss://ws.example/id1?m=t\"}}";
+        assertEquals("wss://ws.example/id1?m=t", ImageHosting.parseLease(lease).ws);
+        assertNull(ImageHosting.parseLease(lease.replace("\"websocket_url\"", "\"x\"")).ws);
+        String reply = "{\"json\":{\"errors\":[],\"data\":{\"user_submitted_page\":\"/user/u/submitted\","
+                + "\"websocket_url\":\"wss://ws.example:443/id1?m=t\"}}}";
+        assertEquals("wss://ws.example:443/id1?m=t", ImageHosting.replyWebsocketUrl(reply));
+        assertNull(ImageHosting.replyWebsocketUrl("{\"json\":{\"errors\":[]}}"));
+        assertNull(ImageHosting.replyWebsocketUrl("nope"));
     }
 }
