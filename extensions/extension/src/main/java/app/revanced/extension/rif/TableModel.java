@@ -520,6 +520,55 @@ final class TableModel {
         return shrink(wh, on, sumWhole, sumOnce, target);
     }
 
+    /**
+     * Column widths when wide tables scroll sideways (I-75): each column keeps its [natural]
+     * width, but one huge cell can't make it enormous: a column is at least its longest word
+     * ([whole], so no word is ever broken) and at most [cap] (the visible width less the two
+     * outer borders) unless a word needs more. A table whose [natural] widths fit comes out
+     * unchanged, as {@link #columnWidths} leaves it.
+     */
+    static int[] scrollWidths(int[] natural, int[] whole, int cap) {
+        int n = natural.length;
+        int[] w = new int[n];
+        for (int i = 0; i < n; i++) {
+            int word = Math.min(whole[i], natural[i]);
+            w[i] = Math.max(1, Math.max(word, Math.min(natural[i], cap)));
+        }
+        return w;
+    }
+
+    /** [scroll] limited to a table [width] px wide shown through [visible] px: 0 to width - visible. */
+    static int clampScroll(int scroll, int width, int visible) {
+        return Math.max(0, Math.min(scroll, width - visible));
+    }
+
+    /**
+     * How strongly the fade at the right edge shows (0-1) for a table scrolled [scroll] px of
+     * at most [max]: full while at least [fade] px are hidden to the right, thinning to none at the end.
+     */
+    static float fadeRight(int scroll, int max, int fade) {
+        return ramp(max - scroll, fade);
+    }
+
+    /** The left-edge fade (0-1): none at the start, full once scrolled [fade] px or more. */
+    static float fadeLeft(int scroll, int fade) {
+        return ramp(scroll, fade);
+    }
+
+    private static float ramp(int hidden, int fade) {
+        if (hidden <= 0) return 0f;
+        if (fade <= 0 || hidden >= fade) return 1f;
+        return (float) hidden / fade;
+    }
+
+    /**
+     * Whether a drag of ([dx], [dy]) px from where it went down is a sideways scroll of the
+     * table: past the touch [slop] and more sideways than vertical (a vertical drag scrolls the list).
+     */
+    static boolean horizontalDrag(float dx, float dy, int slop) {
+        return Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy);
+    }
+
     /** From [hi] (sum [sumHi] > [target]) towards [lo] (sum [sumLo] <= target), proportionally to hi - lo. */
     private static int[] shrink(int[] hi, int[] lo, long sumHi, long sumLo, int target) {
         int n = hi.length;

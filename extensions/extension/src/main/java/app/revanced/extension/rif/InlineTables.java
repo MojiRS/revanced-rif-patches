@@ -27,16 +27,24 @@ import android.text.style.ReplacementSpan;
 import android.text.style.StyleSpan;
 import android.text.style.URLSpan;
 import android.util.Log;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.widget.OverScroller;
 import android.widget.TextView;
 
 import org.xml.sax.XMLReader;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * Markdown tables drawn inline. rif shows a table as its cells' text with a "[View formatted
@@ -307,12 +315,313 @@ public final class InlineTables {
                 // A tap on text next to the table that resolved to this span: not ours.
                 if (at == null) return;
                 tv.cancelPendingInputEvents(); // drop the queued comment-select click
-                URLSpan link = table.linkAt(at[0], at[1]);
+                URLSpan link = table.linkAt(at[0] + table.scrollOffset(), at[1]);
                 (link != null ? link : popout).onClick(tv);
             } catch (Throwable t) {
                 Log.w(TAG, "table tap failed", t);
             }
         }
+    }
+
+    // ---- sideways scrolling ---------------------------------------------------------
+
+    /*
+     * rif's body frame (TextSelectionDelayFrameLayout) holds a touch back from the body TextView
+     * for a while and only watches for vertical movement, so a sideways drag never reaches the
+     * TextView in time. frameTouch runs first in the frame's dispatchTouchEvent. It never consumes
+     * the DOWN (a tap, a link, a long press and selection all work as before); once a drag on a
+     * wide table is clearly sideways it cancels rif's gesture and takes the rest of the touch.
+     */
+
+    /** True while frameTouch sends the frame its own synthetic CANCEL (the hook must let that through). */
+    private static boolean dispatching;
+    /** The touch in progress that began on a scrollable table, if any. */
+    private static Drag drag;
+    /** The fling in progress, if any (one table at a time). */
+    private static Fling fling;
+    private static final WeakHashMap<TextView, Runnable> REPAINTS = new WeakHashMap<>();
+
+    /** A touch that went down on a table that scrolls; [taken] once it's known to be a sideways drag. */
+    private static final class Drag {
+        final WeakReference<ViewGroup> frame;
+        final TextView tv;
+        final TableSpan span;
+        final float downX;
+        final float downY;
+        final VelocityTracker tracker = VelocityTracker.obtain();
+        boolean taken;
+        int pointerId;
+        float lastX;
+
+        Drag(ViewGroup frame, TextView tv, TableSpan span, MotionEvent down) {
+            this.frame = new WeakReference<>(frame);
+            this.tv = tv;
+            this.span = span;
+            this.downX = down.getX();
+            this.downY = down.getY();
+            this.pointerId = down.getPointerId(0);
+            this.lastX = downX;
+        }
+    }
+
+    /** A scrollable table under a point, with the TextView that shows it. */
+    private static final class Found {
+        final TextView tv;
+        final TableSpan span;
+
+        Found(TextView tv, TableSpan span) {
+            this.tv = tv;
+            this.span = span;
+        }
+    }
+
+    /**
+     * Hook at the entry of rif's body frame's dispatchTouchEvent. True: the touch is ours (the
+     * frame doesn't see it); false: rif's code runs as usual.
+     */
+    public static boolean frameTouch(ViewGroup frame, MotionEvent e) {
+        try {
+            if (dispatching || frame == null || e == null) return false;
+            return handleTouch(frame, e);
+        } catch (Throwable t) {
+            Log.w(TAG, "table scroll failed", t);
+            endDrag();
+            return false;
+        }
+    }
+
+    private static boolean handleTouch(ViewGroup frame, MotionEvent e) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            endDrag();
+            boolean on = Settings.inlineTables() && Settings.inlineTablesScroll();
+            Found found = on ? findTable(frame, e.getX(), e.getY()) : null;
+            Fling flinging = fling;
+            stopFling(); // any touch stops a fling
+            if (found == null) return false;
+            InlineImages.clearLongPress(found.tv); // a stale flag from the last touch isn't this one's
+            Drag d = new Drag(frame, found.tv, found.span, e);
+            d.tracker.addMovement(e);
+            drag = d;
+            if (flinging != null && flinging.span == found.span) {
+                // A touch on a table that's still flying: it stops the table and is ours.
+                d.taken = true;
+                disallowIntercept(frame);
+                return true;
+            }
+            return false;
+        }
+        Drag d = drag;
+        if (d == null || d.frame.get() != frame) return false;
+        d.tracker.addMovement(e);
+        if (d.taken) {
+            takenTouch(d, e, action);
+            return true;
+        }
+        switch (action) {
+            case MotionEvent.ACTION_MOVE:
+                int i = e.findPointerIndex(d.pointerId);
+                if (i < 0) return false;
+                float x = e.getX(i);
+                int slop = ViewConfiguration.get(frame.getContext()).getScaledTouchSlop();
+                if (!TableModel.horizontalDrag(x - d.downX, e.getY(i) - d.downY, slop)) return false;
+                if (InlineImages.longPressed(d.tv) || userSelection(d.tv, d.span)) { // not for this touch
+                    endDrag();
+                    return false;
+                }
+                // Take over. rif's frame gets a CANCEL (it stops its timer and cancels the TextView's
+                // touch; it also lets the list intercept again, hence the disallow after it).
+                MotionEvent cancel = MotionEvent.obtain(e);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                dispatching = true;
+                try {
+                    frame.dispatchTouchEvent(cancel);
+                } finally {
+                    dispatching = false;
+                    cancel.recycle();
+                }
+                CharSequence text = d.tv.getText();
+                if (text instanceof Spannable) Selection.removeSelection((Spannable) text);
+                disallowIntercept(frame);
+                d.taken = true;
+                d.lastX = x;
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_POINTER_DOWN: // two fingers: not a table drag
+                endDrag();
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    /** The rest of a touch we took: scroll with it, fling when it lifts. Everything is consumed. */
+    private static void takenTouch(Drag d, MotionEvent e, int action) {
+        switch (action) {
+            case MotionEvent.ACTION_MOVE: {
+                int i = e.findPointerIndex(d.pointerId);
+                if (i < 0) return;
+                float x = e.getX(i);
+                d.span.scrollTo(d.span.scrollOffset() + Math.round(d.lastX - x));
+                d.lastX = x;
+                requestRepaint(d.tv);
+                break;
+            }
+            case MotionEvent.ACTION_POINTER_UP: {
+                if (e.getPointerId(e.getActionIndex()) != d.pointerId) break;
+                int to = e.getActionIndex() == 0 ? 1 : 0; // carry on with another finger
+                d.pointerId = e.getPointerId(to);
+                d.lastX = e.getX(to);
+                break;
+            }
+            case MotionEvent.ACTION_UP: {
+                ViewConfiguration vc = ViewConfiguration.get(d.tv.getContext());
+                d.tracker.computeCurrentVelocity(1000, vc.getScaledMaximumFlingVelocity());
+                float vx = d.tracker.getXVelocity(d.pointerId);
+                TextView tv = d.tv;
+                TableSpan span = d.span;
+                endDrag();
+                if (Math.abs(vx) >= vc.getScaledMinimumFlingVelocity() && span.maxScroll() > 0) {
+                    startFling(tv, span, -vx);
+                }
+                break;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                endDrag();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private static void endDrag() {
+        Drag d = drag;
+        drag = null;
+        if (d != null) d.tracker.recycle();
+    }
+
+    private static void disallowIntercept(ViewGroup frame) {
+        ViewParent parent = frame.getParent();
+        if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
+    }
+
+    /**
+     * True if the TextView has a selection that isn't just the highlight rif's link movement
+     * method puts on the table's own range at touch-down.
+     */
+    private static boolean userSelection(TextView tv, TableSpan span) {
+        int s = tv.getSelectionStart();
+        int e = tv.getSelectionEnd();
+        if (s < 0 || e < 0 || s == e) return false;
+        CharSequence text = tv.getText();
+        return !(text instanceof Spanned && s == ((Spanned) text).getSpanStart(span)
+                && e == ((Spanned) text).getSpanEnd(span));
+    }
+
+    /**
+     * The table under ([x], [y]) in [frame]'s space that has something to scroll, found from the
+     * body TextView's layout (not from where the span was last drawn: the span is shared with
+     * other TextViews, such as the feed preview).
+     */
+    private static Found findTable(ViewGroup frame, float x, float y) {
+        for (int i = 0; i < frame.getChildCount(); i++) {
+            View child = frame.getChildAt(i);
+            if (!(child instanceof TextView)) continue;
+            TextView tv = (TextView) child;
+            Layout layout = tv.getLayout();
+            CharSequence text = tv.getText();
+            if (layout == null || !(text instanceof Spanned)) continue;
+            Spanned spanned = (Spanned) text;
+            float lx = x - tv.getLeft() + tv.getScrollX() - tv.getTotalPaddingLeft();
+            float ly = y - tv.getTop() + tv.getScrollY() - tv.getTotalPaddingTop();
+            for (TableSpan span : spanned.getSpans(0, text.length(), TableSpan.class)) {
+                if (span.maxScroll() <= 0) continue;
+                int start = spanned.getSpanStart(span);
+                if (start < 0 || start >= layout.getText().length()) continue;
+                int line = layout.getLineForOffset(start);
+                float left = layout.getPrimaryHorizontal(start);
+                float baseline = layout.getLineBaseline(line);
+                if (lx >= left && lx <= left + span.visibleWidth()
+                        && ly >= baseline - span.boxHeight() && ly <= baseline) {
+                    return new Found(tv, span);
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Redraws [tv] after its table moved, at most once a frame. A span change would re-lay out the
+     * text, and invalidate() alone doesn't re-record the selectable body's cached display lists;
+     * re-setting its own shadow values dirties them all without a layout pass.
+     */
+    private static void requestRepaint(TextView tv) {
+        if (REPAINTS.containsKey(tv)) return;
+        Runnable r = () -> {
+            REPAINTS.remove(tv);
+            repaint(tv);
+        };
+        REPAINTS.put(tv, r);
+        tv.postOnAnimation(r);
+    }
+
+    private static void repaint(TextView tv) {
+        try {
+            tv.setShadowLayer(tv.getShadowRadius(), tv.getShadowDx(), tv.getShadowDy(), tv.getShadowColor());
+        } catch (Throwable t) {
+            Log.w(TAG, "table repaint failed", t);
+        }
+    }
+
+    private static void startFling(TextView tv, TableSpan span, float velocity) {
+        Fling f = new Fling(tv, span, velocity);
+        fling = f;
+        tv.postOnAnimation(f);
+    }
+
+    private static void stopFling() {
+        fling = null;
+    }
+
+    /** A table coasting after a lift, until it stops, hits an end, or the touch/view/span goes away. */
+    private static final class Fling implements Runnable {
+        final WeakReference<TextView> view;
+        final TableSpan span;
+        final OverScroller scroller;
+
+        Fling(TextView tv, TableSpan span, float velocity) {
+            this.view = new WeakReference<>(tv);
+            this.span = span;
+            this.scroller = new OverScroller(tv.getContext());
+            int at = span.scrollOffset();
+            scroller.fling(at, 0, Math.round(velocity), 0, 0, span.maxScroll(), 0, 0);
+        }
+
+        @Override
+        public void run() {
+            try {
+                TextView tv = view.get();
+                if (fling != this) return; // a touch (or another fling) took over
+                if (tv == null || !tv.isAttachedToWindow() || !holds(tv, span)) {
+                    stopFling();
+                    return;
+                }
+                boolean more = scroller.computeScrollOffset();
+                span.scrollTo(scroller.getCurrX());
+                repaint(tv);
+                if (more) tv.postOnAnimation(this);
+                else stopFling();
+            } catch (Throwable t) {
+                Log.w(TAG, "table fling failed", t);
+                stopFling();
+            }
+        }
+    }
+
+    private static boolean holds(TextView tv, TableSpan span) {
+        CharSequence text = tv.getText();
+        return text instanceof Spanned && ((Spanned) text).getSpanStart(span) >= 0;
     }
 
     // ---- the table span ----------------------------------------------------------
@@ -328,7 +637,11 @@ public final class InlineTables {
         private final Map<URLSpan, URLSpan> linkOf = new IdentityHashMap<>();
 
         private int avail;
-        private Built built;
+        private volatile Built built;
+        // How far a wide table is scrolled sideways (px). Lives with the span, which rif's cached
+        // body shares between its TextViews, so it survives the comment scrolling off and back.
+        private volatile int scrollX;
+        private boolean builtScroll;
         private int builtAvail;
         private float builtSize;
         private int builtColor;
@@ -381,6 +694,32 @@ public final class InlineTables {
             if (px <= 0 || px == avail) return false;
             avail = px;
             return true;
+        }
+
+        /** How far the table can scroll (0: it fits, or wide tables don't scroll). */
+        int maxScroll() {
+            Built b = built;
+            return b != null && b.scrolling ? Math.max(0, b.width - b.visible) : 0;
+        }
+
+        /** The current scroll position, kept within 0..maxScroll(). */
+        int scrollOffset() {
+            return Math.min(scrollX, maxScroll());
+        }
+
+        void scrollTo(int x) {
+            scrollX = Math.max(0, Math.min(x, maxScroll()));
+        }
+
+        /** Height and visible width of the table as last built (0 before). */
+        int boxHeight() {
+            Built b = built;
+            return b == null ? 0 : b.height;
+        }
+
+        int visibleWidth() {
+            Built b = built;
+            return b == null ? 0 : b.visible;
         }
 
         /** The body link under (x, y) of the table, or null if that isn't on a link. */
@@ -445,29 +784,54 @@ public final class InlineTables {
             }
             canvas.translate(x, oy);
             if (over) canvas.clipRect(0, 0, b.visible, b.height);
+            // Scrolled sideways (scrolling tables only): the content moves, the clip and fades stay.
+            int sx = over && b.scrolling ? TableModel.clampScroll(scrollX, b.width, b.visible) : 0;
+            int right = sx + b.visible; // the part of the table in view: sx..right
+            canvas.translate(-sx, 0);
+            float lineTo = b.scrolling ? Math.min(b.width, right) : b.width;
             for (int r = 0; r <= b.layouts.length; r++) {
-                canvas.drawRect(0, b.rowY[r], b.width, b.rowY[r] + b.bw, b.border);
+                canvas.drawRect(sx, b.rowY[r], lineTo, b.rowY[r] + b.bw, b.border);
             }
             for (int c = 0; c <= columns; c++) {
+                if (b.scrolling && (b.colX[c] + b.bw <= sx || b.colX[c] >= right)) continue;
                 canvas.drawRect(b.colX[c], 0, b.colX[c] + b.bw, b.height, b.border);
             }
-            for (int r = 0; r < b.layouts.length; r++) {
-                for (int c = 0; c < columns; c++) {
+            for (int c = 0; c < columns; c++) {
+                // Columns scrolled out of view aren't drawn at all.
+                if (b.scrolling && (b.colX[c + 1] + b.bw <= sx || b.colX[c] >= right)) continue;
+                for (int r = 0; r < b.layouts.length; r++) {
                     canvas.save();
                     canvas.translate(b.colX[c] + b.bw + b.padX, b.rowY[r] + b.bw + b.padY);
                     b.layouts[r][c].draw(canvas);
                     canvas.restore();
                 }
             }
+            canvas.translate(sx, 0);
             if (over) {
-                float fade = Math.min(FADE_DP * Resources.getSystem().getDisplayMetrics().density, b.visible);
-                Paint p = new Paint();
-                p.setShader(new LinearGradient(b.visible - fade, 0, b.visible, 0, 0x00000000, 0xFF000000,
-                        Shader.TileMode.CLAMP));
-                p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
-                canvas.drawRect(b.visible - fade, 0, b.visible, b.height, p);
+                float rightAlpha = 1f;
+                float leftAlpha = 0f;
+                if (b.scrolling) {
+                    rightAlpha = TableModel.fadeRight(sx, b.width - b.visible, b.fade);
+                    leftAlpha = TableModel.fadeLeft(sx, b.fade);
+                }
+                if (rightAlpha > 0f) {
+                    b.fadeRight.setAlpha(Math.round(255 * rightAlpha));
+                    canvas.drawRect(b.visible - b.fade, 0, b.visible, b.height, b.fadeRight);
+                }
+                if (leftAlpha > 0f) {
+                    b.fadeLeft.setAlpha(Math.round(255 * leftAlpha));
+                    canvas.drawRect(0, 0, b.fade, b.height, b.fadeLeft);
+                }
             }
             canvas.restore();
+        }
+
+        /** An erasing gradient for the fade (opaque at [from], clear at [to]); its alpha is set per draw. */
+        private static Paint fadePaint(float from, float to) {
+            Paint p = new Paint();
+            p.setShader(new LinearGradient(from, 0, to, 0, 0xFF000000, 0x00000000, Shader.TileMode.CLAMP));
+            p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
+            return p;
         }
 
         private static int linkColor(Paint paint) {
@@ -483,8 +847,9 @@ public final class InlineTables {
             int color = paint.getColor();
             int link = linkColor(paint);
             Typeface face = paint.getTypeface();
+            boolean scroll = Settings.inlineTablesScroll();
             if (built != null && builtAvail == avail && builtSize == size && builtColor == color
-                    && builtLink == link && builtFace == face) {
+                    && builtLink == link && builtFace == face && builtScroll == scroll) {
                 return built;
             }
             TextPaint tp = new TextPaint(paint);
@@ -517,7 +882,10 @@ public final class InlineTables {
                 once[c] += 2 * padX;
             }
             int target = avail - (columns + 1) * bw;
-            int[] widths = TableModel.columnWidths(natural, whole, once, target);
+            // Scrolling: columns keep their natural width (a huge cell is capped at the visible width,
+            // never narrower than its longest word). Otherwise they shrink to fit (I-42, I-68).
+            int[] widths = scroll ? TableModel.scrollWidths(natural, whole, avail - 2 * bw)
+                    : TableModel.columnWidths(natural, whole, once, target);
 
             int[] colX = new int[columns + 1];
             for (int c = 0; c < columns; c++) colX[c + 1] = colX[c] + bw + widths[c];
@@ -541,8 +909,14 @@ public final class InlineTables {
             border.setColor(Color.argb(0x66, Color.red(color), Color.green(color), Color.blue(color)));
             // Wider than the comment: report (and show) only the available width, so rif's own
             // layout isn't disturbed; the rest runs off the right edge, faded out.
-            built = new Built(width, Math.min(width, avail), rowY[rows.size()] + bw, colX, rowY, layouts, bw,
-                    padX, padY, border);
+            int visible = Math.min(width, avail);
+            int fade = Math.round(Math.min(FADE_DP * d, visible));
+            boolean over = width > visible;
+            built = new Built(width, visible, rowY[rows.size()] + bw, colX, rowY, layouts, bw,
+                    padX, padY, border, scroll, fade,
+                    over ? fadePaint(visible, visible - fade) : null, over ? fadePaint(0, fade) : null);
+            scrollX = scroll ? TableModel.clampScroll(scrollX, width, visible) : 0;
+            builtScroll = scroll;
             builtAvail = avail;
             builtSize = size;
             builtColor = color;
@@ -649,9 +1023,17 @@ public final class InlineTables {
         final int padX;
         final int padY;
         final Paint border;
+        final boolean scrolling; // wide tables scroll (else they only fade out at the right edge)
+        final int fade; // width of the fades, px
+        final Paint fadeRight; // erasing gradients, only for a table wider than it shows; alpha set per draw
+        final Paint fadeLeft;
 
         Built(int width, int visible, int height, int[] colX, int[] rowY, StaticLayout[][] layouts, int bw,
-              int padX, int padY, Paint border) {
+              int padX, int padY, Paint border, boolean scrolling, int fade, Paint fadeRight, Paint fadeLeft) {
+            this.scrolling = scrolling;
+            this.fade = fade;
+            this.fadeRight = fadeRight;
+            this.fadeLeft = fadeLeft;
             this.width = width;
             this.visible = visible;
             this.height = height;

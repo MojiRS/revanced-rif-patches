@@ -39,8 +39,8 @@ Shows images, GIFs, videos and tables in comments and text posts inline.
 
 **Tables**
 
-- A markdown table is drawn in place of rif's "[View formatted table]" link and its plain-text cells: thin borders, bold header row, left/center/right alignment, links in cells (tap one to open it like any link). Columns share the comment's width and long text wraps. Tap the table anywhere else to open rif's zoomable popup.
-- Works with Inline images off. Setting: *Inline tables*.
+- A markdown table is drawn in place of rif's "[View formatted table]" link and its plain-text cells: thin borders, bold header row, left/center/right alignment, links in cells (tap one to open it like any link). A table wider than the comment scrolls sideways (drag it; a fade shows which side has more): columns keep their width, words are never broken, and one very long cell wraps once its column is about screen wide. With *Scroll wide tables* off, columns shrink to fit instead and long words break. Tap the table anywhere else to open rif's zoomable popup.
+- Works with Inline images off. Settings: *Inline tables*, *Scroll wide tables*.
 
 **Images**
 

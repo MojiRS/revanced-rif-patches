@@ -1132,6 +1132,21 @@ public final class InlineImages {
         }
     }
 
+    /**
+     * True if a long press already fired during the current touch on [v] (ours or the TextView's
+     * own). Valid only after the touch's DOWN reached [v] or {@link #clearLongPress} ran for it:
+     * rif's body frame can hold the DOWN back for a while.
+     */
+    static boolean longPressed(View v) {
+        return LONG_PRESSED.get(v) != null || VIEW_LONG_PRESSED.get(v) != null;
+    }
+
+    /** Forgets the last touch's long press on [v], for a new touch whose DOWN hasn't reached it yet. */
+    static void clearLongPress(View v) {
+        LONG_PRESSED.remove(v);
+        VIEW_LONG_PRESSED.remove(v);
+    }
+
     /** The last touch on [v] (x, y in the view), recorded by TOUCH_LISTENER; null if none. */
     static float[] lastTouch(View v) {
         return LAST_TOUCH.get(v);

@@ -5,6 +5,8 @@
 Disable ads	free	Lcom/andrewshu/android/reddit/ads/AdViewHelper;.isAdsEnabledAndUnblocked(
 Inline comment images	free	Lcom/andrewshu/android/reddit/things/objects/CommentThing;.e(
 Inline comment images	platinum	Lcom/andrewshu/android/reddit/things/objects/CommentThing;.d(
+Inline comment images	free	Lcom/andrewshu/android/reddit/layout/TextSelectionDelayFrameLayout;.dispatchTouchEvent(
+Inline comment images	platinum	Lcom/andrewshu/android/reddit/layout/TextSelectionDelayFrameLayout;.dispatchTouchEvent(
 Fix comment video links	free	Lj2/a$b;.h0(
 Fix comment video links	platinum	Lk2/a$b;.h0(
 Fix imgur albums	free	Lg2/c;.x(
