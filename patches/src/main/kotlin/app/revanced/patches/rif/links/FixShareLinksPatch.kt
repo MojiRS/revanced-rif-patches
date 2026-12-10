@@ -6,6 +6,8 @@ import app.revanced.patcher.fingerprint
 import app.revanced.patcher.patch.BytecodePatchContext
 import app.revanced.patcher.patch.PatchException
 import app.revanced.patcher.patch.bytecodePatch
+import app.revanced.patches.rif.feed.requestBackgroundFingerprint
+import app.revanced.patches.rif.feed.requestUriField
 import app.revanced.patches.rif.settings.revancedSettingsPatch
 import app.revanced.patches.rif.shared.RIF_COMPATIBILITY
 import app.revanced.patches.rif.shared.requireScratchRegister
@@ -218,6 +220,27 @@ val fixShareLinksPatch = bytecodePatch(
                 move-result v0
                 if-eqz v0, :go
                 return-void
+                :go
+                nop
+            """,
+        )
+
+        // Hook 3: hold the placeholder's own listing request (and so its about.json) until the
+        // placeholder is gone, then drop it (I-74 B4). At the top of rif's request background
+        // step (the same method Fix random subreddit hooks; registers: this = p0, the Void[] =
+        // p1, which the method never reads, so p1 is scratch): `if (holdRequest(this.uri))
+        // return null`.
+        val request = requestBackgroundFingerprint.method
+        val uriField = requestBackgroundFingerprint.classDef.requestUriField()
+        request.addInstructions(
+            0,
+            """
+                iget-object p1, p0, ${requestBackgroundFingerprint.classDef.type}->${uriField.name}:Landroid/net/Uri;
+                invoke-static { p1 }, $EXTENSION->holdRequest(Landroid/net/Uri;)Z
+                move-result p1
+                if-eqz p1, :go
+                const/4 p1, 0x0
+                return-object p1
                 :go
                 nop
             """,

@@ -58,6 +58,7 @@ e5.u.C:(Landroid/widget/TextView;Landroid/view/View;)V	Polls.bind:(Landroid/widg
 e5.u.o:(Le5/z;Lcom/andrewshu/android/reddit/things/objects/ThreadThing;)V	InlineImages.attach:(Landroid/widget/TextView;)V	1
 h2.c$a.d0:(Ljava/io/InputStream;)Lcom/andrewshu/android/reddit/browser/redditgallery/GalleryThreadThing;	GalleryRepair.repairGallery:(Ljava/io/InputStream;)Ljava/io/InputStream;	1
 h3.c.H:([Ljava/lang/Void;)Ljava/lang/Object;	RandomSubreddit.resolve:(Landroid/net/Uri;)Landroid/net/Uri;	1
+h3.c.H:([Ljava/lang/Void;)Ljava/lang/Object;	ShareLinks.holdRequest:(Landroid/net/Uri;)Z	1
 h3.c.Y:(Lokhttp3/e0;Lokhttp3/f0;ZLjava/lang/String;)Ljava/lang/Object;	RedditBlocks.noteRequest:(Z)V	1
 i5.f.O2:(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;	CommentMedia.onPostEditDialog:(Ljava/lang/Object;Landroid/view/View;Landroid/widget/EditText;Landroid/os/Bundle;)V	1
 j2.a$b.h0:(Lcom/andrewshu/android/reddit/things/objects/ThreadMediaRedditVideo;)V	VideoLinks.orStreamFallback:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;	1

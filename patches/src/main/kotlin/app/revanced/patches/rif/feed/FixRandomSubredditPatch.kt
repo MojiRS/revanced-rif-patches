@@ -16,6 +16,7 @@ import app.revanced.patches.rif.shared.RIF_COMPATIBILITY
 import app.revanced.patches.rif.shared.requireScratchRegister
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
@@ -42,6 +43,11 @@ internal val requestBackgroundFingerprint = fingerprint {
             classDef.methods.any { it.parameterTypes.size == 4 && it.hasConst("com.reddit") }
     }
 }
+
+// The request base's only (protected final) Uri instance field: the request URI.
+internal fun ClassDef.requestUriField() = fields.singleOrNull {
+    it.type == URI && !AccessFlags.STATIC.isSet(it.accessFlags)
+} ?: throw PatchException("request URI field not found in $type")
 
 private fun Method.hasConst(value: String) = implementation?.instructions?.any {
     it.opcode == Opcode.CONST_STRING && ((it as ReferenceInstruction).reference as StringReference).string == value
@@ -192,11 +198,8 @@ val fixRandomSubredditPatch = bytecodePatch(
         val method = requestBackgroundFingerprint.method
         val base = requestBackgroundFingerprint.classDef
 
-        // The request URI: the base's only (protected final) Uri instance field. Not final, so
-        // the hook can replace it.
-        val uriField = base.fields.singleOrNull {
-            it.type == URI && !AccessFlags.STATIC.isSet(it.accessFlags)
-        } ?: throw PatchException("request URI field not found in ${base.type}")
+        // The request URI field. Not final, so the hook can replace it.
+        val uriField = base.requestUriField()
         val mutableBase = proxy(base).mutableClass
         mutableBase.fields.first { it.name == uriField.name && it.type == URI }.let {
             it.accessFlags = it.accessFlags and AccessFlags.FINAL.value.inv()
