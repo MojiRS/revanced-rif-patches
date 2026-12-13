@@ -3,6 +3,7 @@ package app.revanced.extension.rif;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.style.ReplacementSpan;
 import android.text.style.TypefaceSpan;
 import android.text.style.URLSpan;
 import android.util.Log;
@@ -36,6 +37,8 @@ public final class BrokenLinks {
     private static final Pattern BROKEN = Pattern.compile(
             "\\[([^\\[\\]\\n]+)\\]\\((/?)([ur])/([A-Za-z0-9_-]+)/?\\)", Pattern.CASE_INSENSITIVE);
 
+    private static final char OBJECT_REPLACEMENT = '\uFFFC';
+
     private BrokenLinks() {}
 
     /** One repair: the text {@code [start, end)} becomes the label with {@code href}. */
@@ -61,6 +64,7 @@ public final class BrokenLinks {
         try {
             if (!(body instanceof SpannableStringBuilder)) return;
             SpannableStringBuilder ssb = (SpannableStringBuilder) body;
+            stripStray(ssb);
             if (ssb.length() < 8 || ssb.toString().indexOf("](") < 0) return;
 
             List<int[]> urls = new ArrayList<>();
@@ -82,6 +86,44 @@ public final class BrokenLinks {
         } catch (RuntimeException e) {
             Log.w(TAG, "repair failed; body left as is", e);
         }
+    }
+
+    /**
+     * Deletes U+FFFC characters that no ReplacementSpan (such as an ImageSpan) covers: Reddit
+     * leaves them as stray placeholders and rif draws them as a box.
+     */
+    private static void stripStray(SpannableStringBuilder ssb) {
+        if (ssb.toString().indexOf(OBJECT_REPLACEMENT) < 0) return;
+        List<int[]> covered = new ArrayList<>();
+        for (ReplacementSpan span : ssb.getSpans(0, ssb.length(), ReplacementSpan.class)) {
+            covered.add(new int[]{ssb.getSpanStart(span), ssb.getSpanEnd(span)});
+        }
+        List<Integer> stray = strayIndices(ssb.toString(), covered);
+        // Last to first, so the earlier offsets stay valid.
+        for (int i = stray.size() - 1; i >= 0; i--) {
+            int at = stray.get(i);
+            ssb.delete(at, at + 1);
+        }
+    }
+
+    /**
+     * Indices (ascending) of U+FFFC in {@code text} that lie in none of the {@code covered}
+     * {@code [start, end)} ranges.
+     */
+    static List<Integer> strayIndices(CharSequence text, List<int[]> covered) {
+        List<Integer> out = new ArrayList<>();
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) != OBJECT_REPLACEMENT) continue;
+            if (!contains(covered, i)) out.add(i);
+        }
+        return out;
+    }
+
+    private static boolean contains(List<int[]> ranges, int index) {
+        for (int[] r : ranges) {
+            if (r[0] <= index && index < r[1]) return true;
+        }
+        return false;
     }
 
     private static void apply(SpannableStringBuilder ssb, Fix fix) {
