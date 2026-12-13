@@ -29,6 +29,27 @@ public class BrokenLinksTest {
     }
 
     @Test
+    public void strayNoneWithoutPlaceholder() {
+        assertTrue(BrokenLinks.strayIndices("plain text", NONE).isEmpty());
+    }
+
+    @Test
+    public void strayAtParagraphStart() {
+        assertEquals(Arrays.asList(0), BrokenLinks.strayIndices("￼The Eagles", NONE));
+    }
+
+    @Test
+    public void coveredPlaceholderKept() {
+        assertTrue(BrokenLinks.strayIndices("a￼b", ranges(1, 2)).isEmpty());
+    }
+
+    @Test
+    public void strayMixed() {
+        String t = "￼a￼b￼\n￼";
+        assertEquals(Arrays.asList(0, 4, 6), BrokenLinks.strayIndices(t, ranges(2, 3)));
+    }
+
+    @Test
     public void realCommentFromReddit() {
         // body_html gave: "[" + link(u/spez) + "_ab](" + link(u/spez_ab) + ")"
         String t = "Sorry [u/spez_ab](u/spez_ab), I know it was a joke";

@@ -43,7 +43,7 @@ internal val bodyRenderFingerprint = fingerprint {
 @Suppress("unused")
 val fixBrokenMarkdownLinksPatch = bytecodePatch(
     name = "Fix broken markdown links",
-    description = "Shows links like [name](u/name) as links instead of raw text.",
+    description = "Shows links like [name](u/name) as links instead of raw text, and hides stray placeholder characters.",
 ) {
     compatibleWith(*RIF_COMPATIBILITY)
     dependsOn(platinumAdSlotFixPatch)
