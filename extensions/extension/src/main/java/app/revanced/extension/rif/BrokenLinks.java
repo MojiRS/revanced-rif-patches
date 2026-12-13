@@ -37,7 +37,7 @@ public final class BrokenLinks {
     private static final Pattern BROKEN = Pattern.compile(
             "\\[([^\\[\\]\\n]+)\\]\\((/?)([ur])/([A-Za-z0-9_-]+)/?\\)", Pattern.CASE_INSENSITIVE);
 
-    private static final char OBJECT_REPLACEMENT = '￼';
+    private static final char OBJECT_REPLACEMENT = '\uFFFC';
 
     private BrokenLinks() {}
 
