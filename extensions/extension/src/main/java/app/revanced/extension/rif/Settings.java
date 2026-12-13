@@ -29,6 +29,10 @@ public final class Settings {
     public static final String KEY_INLINE_VIDEOS_HIDE_URL = "INLINE_VIDEOS_HIDE_URL";
     public static final String KEY_INLINE_POLLS_HIDE_URL = "INLINE_POLLS_HIDE_URL";
     public static final String KEY_INLINE_VIDEOS_PROGRESS_BAR = "INLINE_VIDEOS_PROGRESS_BAR";
+    public static final String KEY_INLINE_MEDIA_TAP_EXPAND = "INLINE_MEDIA_TAP_EXPAND";
+    public static final String KEY_INLINE_MEDIA_HIDE_BUTTON = "INLINE_MEDIA_HIDE_BUTTON";
+    public static final String KEY_INLINE_MEDIA_HIDE_BUTTON_NO_SMALL = "INLINE_MEDIA_HIDE_BUTTON_NO_SMALL";
+    public static final String KEY_INLINE_MEDIA_HIDE_BUTTON_SELECTED_ONLY = "INLINE_MEDIA_HIDE_BUTTON_SELECTED_ONLY";
     public static final String KEY_INLINE_TABLES = "INLINE_TABLES";
     public static final String KEY_INLINE_TABLES_SCROLL = "INLINE_TABLES_SCROLL";
     public static final String KEY_YOUTUBE_CAPTIONS_LANDSCAPE = "YOUTUBE_CAPTIONS_LANDSCAPE";
@@ -183,6 +187,37 @@ public final class Settings {
         return !inlineTablesOnly() && get(KEY_INLINE_VIDEOS, true);
     }
 
+    /**
+     * "Tap media links to show them inline" (I-73), off by default: with images or videos off, a tap on
+     * a link of the kind that's off loads it inline. Ours only: off in tables-only mode.
+     */
+    public static boolean inlineMediaTapExpand() {
+        return !inlineTablesOnly() && get(KEY_INLINE_MEDIA_TAP_EXPAND, false);
+    }
+
+    /** Tap-to-expand is on and has something to do (images or videos is off). */
+    public static boolean tapExpandActive() {
+        return inlineMediaTapExpand() && !(inlineImages() && inlineVideos());
+    }
+
+    /** "Hide button on inline media" (I-73), on by default. Ours only: off in tables-only mode. */
+    public static boolean inlineMediaHideButton() {
+        return !inlineTablesOnly() && get(KEY_INLINE_MEDIA_HIDE_BUTTON, true);
+    }
+
+    /** "No hide button for small media": none on media drawn under ~64 dp wide or high. On by default. */
+    public static boolean hideButtonNoSmall() {
+        return get(KEY_INLINE_MEDIA_HIDE_BUTTON_NO_SMALL, true);
+    }
+
+    /**
+     * "Only show hide button on selected comment": in comments, only the selected one (rif's
+     * highlighted comment) shows it; post bodies always do. On by default.
+     */
+    public static boolean hideButtonSelectedOnly() {
+        return get(KEY_INLINE_MEDIA_HIDE_BUTTON_SELECTED_ONLY, true);
+    }
+
     /** Markdown tables drawn inline (on by default; independent of "Inline images"). */
     public static boolean inlineTables() {
         return get(KEY_INLINE_TABLES, true);
@@ -286,9 +321,9 @@ public final class Settings {
         return get(KEY_API_SKIP_DUPLICATES, true);
     }
 
-    /** Long press on an inline image, video or table selects its comment. Off when all three are off (its UI dependency). */
+    /** Long press on an inline image, video or table selects its comment. Off when nothing inline can show (its UI dependency). */
     public static boolean longPressImageSelectsComment() {
-        return (inlineImages() || inlineVideos() || inlineTables()) && get(KEY_INLINE_IMAGES_LONG_PRESS_SELECT, true);
+        return (inlineImages() || inlineVideos() || inlineTables() || tapExpandActive()) && get(KEY_INLINE_IMAGES_LONG_PRESS_SELECT, true);
     }
 
     /** Hold time (ms) for a long press on an inline image (a slider, 100-1000). */

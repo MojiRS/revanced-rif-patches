@@ -183,7 +183,12 @@ public final class InlineVideos {
      * [network] is false and it isn't cached.
      */
     static InlineImages.Media load(String url, boolean network) {
-        if (!Settings.inlineVideos()) return null;
+        return load(url, network, false);
+    }
+
+    /** As above; [force] (tap to expand) loads it even with inline videos off. */
+    static InlineImages.Media load(String url, boolean network, boolean force) {
+        if (!force && !Settings.inlineVideos()) return null;
         Video video = resolve(url, network);
         if (video == MISSING) return InlineImages.Media.missingVideo(0, 0);
         if (video == null) return null;
@@ -439,10 +444,7 @@ public final class InlineVideos {
     static final class VideoSpan extends InlineImages.FitImageSpan {
         final Video video;
         final URLSpan link;
-        // Main thread only.
-        boolean drawn;
-        float drawnX;
-        int drawnY;
+        // Main thread only. (Where it was drawn: drawn, drawnX, drawnY, inherited.)
         // The video's last frame, briefly drawn in place of the first after its surface goes.
         Drawable snapshot;
         // Playback state to restore when a player is rebuilt (after rif's window was hidden,
@@ -472,12 +474,7 @@ public final class InlineVideos {
                 if (!Settings.autoplayInlineVideos() && !PLAYERS.containsKey(this)) drawPlayIcon(canvas, b);
             }
             canvas.restore();
-            if (!drawn || x != drawnX || transY != drawnY) {
-                drawn = true;
-                drawnX = x;
-                drawnY = transY;
-                InlineImages.MAIN.post(() -> positionOverlays(this));
-            }
+            if (drawnAt(x, transY)) InlineImages.MAIN.post(() -> positionOverlays(this));
         }
 
         @Override
@@ -548,7 +545,16 @@ public final class InlineVideos {
             this.textView = new WeakReference<>(tv);
             this.span = span;
             Context ctx = tv.getContext();
-            box = new FrameLayout(ctx);
+            box = new FrameLayout(ctx) {
+                @Override
+                public boolean dispatchTouchEvent(MotionEvent ev) {
+                    // The hide button's corner over the video (I-73) comes first, even while the
+                    // controls (which take every tap) show.
+                    TextView owner = textView.get();
+                    if (owner != null && MediaToggle.hostTouch(this, ev, owner)) return true;
+                    return super.dispatchTouchEvent(ev);
+                }
+            };
             box.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             video = new VideoTexture(ctx, this);
             video.setOpaque(false); // the still frame shows through until the video renders
@@ -709,8 +715,12 @@ public final class InlineVideos {
         try {
             List<VideoSpan> spans = new ArrayList<>();
             CharSequence text = tv.getText();
-            if (Settings.inlineVideos() && text instanceof Spanned) {
-                Collections.addAll(spans, ((Spanned) text).getSpans(0, text.length(), VideoSpan.class));
+            if (text instanceof Spanned) {
+                boolean videos = Settings.inlineVideos();
+                for (VideoSpan span : ((Spanned) text).getSpans(0, text.length(), VideoSpan.class)) {
+                    // Tapped open (tap to expand) plays with inline videos off, too.
+                    if (videos || span.forced) spans.add(span);
+                }
             }
             List<Overlay> overlays = OVERLAYS.get(tv);
             if (overlays == null) {
@@ -1453,6 +1463,21 @@ public final class InlineVideos {
         if (owner == null) return;
         owner.controls.refresh();
         owner.progress.update();
+    }
+
+    /**
+     * [span] was hidden (taken out of the text, its overlays removed): its player goes, and
+     * showing it again starts afresh (autoplay setting), from its still frame.
+     */
+    static void hidden(VideoSpan span) {
+        try {
+            Player player = PLAYERS.get(span);
+            if (player != null) release(player);
+            span.resume = null;
+            span.snapshot = null;
+        } catch (Throwable t) {
+            Log.w(TAG, "video hide failed", t);
+        }
     }
 
     // ---- taps -------------------------------------------------------------------------
