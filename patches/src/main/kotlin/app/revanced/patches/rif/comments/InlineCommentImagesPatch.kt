@@ -95,6 +95,14 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
             )
             category.appendChild(
                 doc.checkBoxPreference(
+                    "INLINE_MEDIA_HIDE_BUTTON_SELECTED_ONLY",
+                    "Only show hide button on selected comment",
+                    dependency = "INLINE_MEDIA_HIDE_BUTTON",
+                    summary = "Post bodies always show it.",
+                ),
+            )
+            category.appendChild(
+                doc.checkBoxPreference(
                     "INLINE_MEDIA_HIDE_BUTTON_NO_SMALL",
                     "No hide button for small media",
                     dependency = "INLINE_MEDIA_HIDE_BUTTON",

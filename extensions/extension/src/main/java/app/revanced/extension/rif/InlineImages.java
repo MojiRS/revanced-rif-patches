@@ -1047,8 +1047,11 @@ public final class InlineImages {
         }
         // Video overlays: added for this text's videos, removed for ones that left.
         InlineVideos.attach(tv);
-        // Hide buttons (I-73) for the media now in the text.
+        // Hide buttons (I-73) for the media now in the text; again once rif's bind is done (it
+        // shows or hides the selected comment's nav row after setting the text).
+        MediaToggle.bound(tv);
         MediaToggle.update(tv);
+        MediaToggle.updateLater(tv);
         // A poll block lost to a later setText (e.g. an image filling in) comes back.
         Polls.reattach(tv);
     }
@@ -1380,6 +1383,9 @@ public final class InlineImages {
         float drawnX;
         int drawnY;
         private int drawnW, drawnH;
+        // Extra space above it while it shows a hide button, so the corner-centred button clears the
+        // line above (and rif's collapse button on a post body's first line); set by MediaToggle.
+        int gapTop;
 
         FitImageSpan(Drawable d) {
             super(d, ImageSpan.ALIGN_BASELINE);
@@ -1428,7 +1434,7 @@ public final class InlineImages {
             if (fm != null) {
                 Paint.FontMetricsInt pfm = paint.getFontMetricsInt();
                 int pad = Math.round((pfm.descent - pfm.ascent) / 3f);
-                fm.ascent = -height() - pad;
+                fm.ascent = -height() - pad - gapTop;
                 fm.top = fm.ascent;
                 fm.descent = 0;
                 fm.bottom = 0;

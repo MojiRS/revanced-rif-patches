@@ -42,7 +42,8 @@ import java.util.WeakHashMap;
  * </ul>
  *
  * The button can't be drawn in the text: TextView clips its drawing to the text area, and the corner
- * sticks out past it (by half the button, to the right and above). So it is a drawable in the
+ * sticks out past it (by half the button, to the right and above; the media gets a gap of half the
+ * button above it, so that half doesn't cover the line above). So it is a drawable in the
  * ViewOverlay of the nearest ancestor that holds it whole (the comment's column, or the post body's
  * padded frame), placed from where the span was last drawn. Its taps are caught wherever they land:
  * in the TextView (InlineImages' touch listener), over a video (the overlay box), or beside the
@@ -64,19 +65,116 @@ final class MediaToggle {
     // ---- whether a button shows ------------------------------------------------------------
 
     /**
-     * The one place that decides whether [span] in [tv] gets a hide button. (A later setting may show
-     * it only in the selected comment: add that here.)
+     * The one place that decides whether [span] in [tv] gets a hide button: {@link #wantsButton},
+     * once the span has been drawn (its place is known).
      */
     static boolean showsButton(TextView tv, InlineImages.FitImageSpan span) {
+        return span.drawn && wantsButton(tv, span);
+    }
+
+    /** Whether [span] in [tv] should have a hide button (and the gap above it that makes room). */
+    private static boolean wantsButton(TextView tv, InlineImages.FitImageSpan span) {
         if (!Settings.inlineMediaHideButton()) return false;
-        if (span instanceof InlineImages.PlaceholderSpan || span.placement == null || !span.drawn) return false;
+        if (span instanceof InlineImages.PlaceholderSpan || span.placement == null) return false;
         // Feed previews: a tap there opens the post (and tap to expand isn't offered there either).
         if (InlineImages.isHeightLimited(tv)) return false;
         if (Settings.hideButtonNoSmall()) {
             int min = dp(SMALL_DP);
             if (span.width() < min || span.height() < min) return false;
         }
+        if (Settings.hideButtonSelectedOnly() && !inSelectedComment(tv)) return false;
         return true;
+    }
+
+    // ---- the selected comment ---------------------------------------------------------------
+
+    private static int navId = -1;
+
+    /**
+     * False only for a comment that isn't rif's selected one. rif's comment rows hold a nav row
+     * (DONE / HIDE / PREV / NEXT, R.id.comment_nav) that CommentBinder shows only in the selected
+     * comment; the post body (and any text outside a comment row) has none and counts as selected.
+     * Looks only within [tv]'s list row: the RecyclerView itself would find another row's nav.
+     */
+    private static boolean inSelectedComment(TextView tv) {
+        if (navId == -1) {
+            navId = tv.getResources().getIdentifier("comment_nav", "id", tv.getContext().getPackageName());
+        }
+        if (navId == 0) return true;
+        View v = tv;
+        for (int depth = 0; depth < 10; depth++) {
+            ViewParent p = v.getParent();
+            if (!(p instanceof View) || isRecycler(p)) break;
+            v = (View) p;
+        }
+        View nav = v.findViewById(navId);
+        return nav == null || nav.getVisibility() == View.VISIBLE;
+    }
+
+    private static boolean isRecycler(Object o) {
+        for (Class<?> c = o.getClass(); c != null; c = c.getSuperclass()) {
+            if ("androidx.recyclerview.widget.RecyclerView".equals(c.getName())) return true;
+        }
+        return false;
+    }
+
+    // The TextView each span was last set into (InlineImages.attach), which decides its gap.
+    private static final WeakHashMap<InlineImages.FitImageSpan, WeakReference<TextView>> BOUND = new WeakHashMap<>();
+
+    /** [tv]'s text was just set (or changed): its spans' gaps follow it from now on. */
+    static void bound(TextView tv) {
+        CharSequence text = tv.getText();
+        if (!(text instanceof Spanned) || InlineImages.isHeightLimited(tv)) return;
+        Spanned sp = (Spanned) text;
+        WeakReference<TextView> ref = new WeakReference<>(tv);
+        for (InlineImages.FitImageSpan span : sp.getSpans(0, sp.length(), InlineImages.FitImageSpan.class)) {
+            BOUND.put(span, ref);
+        }
+    }
+
+    /**
+     * {@link #update} after the current bind: rif sets a comment's text first and its nav row
+     * (selected or not) afterwards, so the first update can see the old selection.
+     */
+    static void updateLater(TextView tv) {
+        if (!Settings.inlineMediaHideButton() || !Settings.hideButtonSelectedOnly()) return;
+        WeakReference<TextView> ref = new WeakReference<>(tv);
+        InlineImages.MAIN.post(() -> {
+            TextView t = ref.get();
+            if (t != null) update(t);
+        });
+    }
+
+    /**
+     * Gives [tv]'s media the gap above it that its button needs (none without one), re-flowing the
+     * text if any changed: true if it did (the spans are drawn again, and buttons follow). Feed
+     * previews never change it (a span there may be the comments page's too).
+     */
+    private static boolean fitGaps(TextView tv, Spannable sp) {
+        if (InlineImages.isHeightLimited(tv)) return false;
+        int gap = dp(BUTTON_DP) / 2;
+        boolean changed = false;
+        for (InlineImages.FitImageSpan span : sp.getSpans(0, sp.length(), InlineImages.FitImageSpan.class)) {
+            // The gap is the span's, so only the TextView it was last set into decides it: when rif
+            // re-binds a comment (selected or not) into a new row, the old row stays attached while
+            // it animates out, with the old selection.
+            WeakReference<TextView> last = BOUND.get(span);
+            TextView owner = last == null ? null : last.get();
+            if (owner != null && owner != tv && owner.isAttachedToWindow()) continue;
+            int want = wantsButton(tv, span) ? gap : 0;
+            if (span.gapTop == want) continue;
+            span.gapTop = want;
+            changed = true;
+            // A span change makes the TextView re-flow that range.
+            sp.setSpan(span, sp.getSpanStart(span), sp.getSpanEnd(span), sp.getSpanFlags(span));
+        }
+        if (changed) {
+            tv.requestLayout();
+            // Re-records every block of selectable text (see InlineImages.fill).
+            tv.setShadowLayer(tv.getShadowRadius(), tv.getShadowDx(), tv.getShadowDy(), tv.getShadowColor());
+            tv.invalidate();
+        }
+        return changed;
     }
 
     // ---- the buttons of one TextView -------------------------------------------------------
@@ -109,8 +207,10 @@ final class MediaToggle {
             Buttons old = BUTTONS.remove(tv);
             if (old != null) clear(old);
             CharSequence text = tv.getText();
-            if (!(text instanceof Spanned) || !tv.isAttachedToWindow() || !Settings.inlineMediaHideButton()) return;
+            if (!(text instanceof Spanned) || !tv.isAttachedToWindow()) return;
             Spanned sp = (Spanned) text;
+            if (sp instanceof Spannable && fitGaps(tv, (Spannable) sp)) return;
+            if (!Settings.inlineMediaHideButton()) return;
             Buttons buttons = new Buttons();
             float ox = tv.getTotalPaddingLeft() - tv.getScrollX();
             float oy = tv.getTotalPaddingTop() - tv.getScrollY();
