@@ -29,9 +29,9 @@ private const val TABLES_EXTENSION = "Lapp/revanced/extension/rif/InlineTables;"
 private const val STEP_SEEK_BAR = "Lapp/revanced/extension/rif/StepSeekBarPreference;"
 private const val POLLS_EXTENSION = "Lapp/revanced/extension/rif/Polls;"
 
-// Adds the "Inline media" category to the rif patches screen. Album navigation follows
-// "Inline images" and autoplay "Inline videos" (one dependency key each); the size settings and
-// long press depend on several, so RevancedSettingsFragment greys them live.
+// Adds the "Inline media" category to the rif patches screen. The image and video sub-settings,
+// the size settings and long press depend on several keys (tap to expand uses them too), so
+// RevancedSettingsFragment greys them live.
 val inlineImagesSettingsResourcePatch = resourcePatch(
     description = "Adds the Inline comment images settings.",
 ) {
@@ -45,7 +45,6 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                 doc.checkBoxPreference(
                     "INLINE_IMAGES_HIDE_URL",
                     "Hide bare image links",
-                    dependency = "INLINE_IMAGES",
                     summary = "Hide image links that are just a URL without link text.",
                 ),
             )
@@ -53,7 +52,6 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                 doc.checkBoxPreference(
                     "INLINE_ALBUM_NAVIGATION",
                     "Inline album navigation",
-                    dependency = "INLINE_IMAGES",
                     summary = "Arrows on multi-image imgur albums to cycle images.",
                 ),
             )
@@ -62,14 +60,12 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                 doc.checkBoxPreference(
                     "INLINE_VIDEOS_AUTOPLAY",
                     "Autoplay inline videos",
-                    dependency = "INLINE_VIDEOS",
                 ),
             )
             category.appendChild(
                 doc.checkBoxPreference(
                     "INLINE_VIDEOS_HIDE_URL",
                     "Hide bare video links",
-                    dependency = "INLINE_VIDEOS",
                     summary = "Hide video links that are just a URL without link text.",
                 ),
             )
@@ -77,8 +73,32 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                 doc.checkBoxPreference(
                     "INLINE_VIDEOS_PROGRESS_BAR",
                     "Video progress bar",
-                    dependency = "INLINE_VIDEOS",
                     summary = "Always show a progress bar below inline videos.",
+                ),
+            )
+            // Tap to expand (I-73): enabled only while images or videos is off (RevancedSettingsFragment).
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "INLINE_MEDIA_TAP_EXPAND",
+                    "Tap media links to show them inline",
+                    summary = "For images or videos turned off above.",
+                    default = false,
+                ),
+            )
+            // Shown whatever the other toggles are: it also works on tapped-open media.
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "INLINE_MEDIA_HIDE_BUTTON",
+                    "Hide button on inline media",
+                    summary = "Tap the link to show it again.",
+                ),
+            )
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "INLINE_MEDIA_HIDE_BUTTON_NO_SMALL",
+                    "No hide button for small media",
+                    dependency = "INLINE_MEDIA_HIDE_BUTTON",
+                    summary = "Such as emoji.",
                 ),
             )
             // Poll blocks are always on (no dependency); off, the link reads "View Poll in Browser".

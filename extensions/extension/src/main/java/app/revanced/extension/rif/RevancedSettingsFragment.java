@@ -84,7 +84,7 @@ public class RevancedSettingsFragment extends RifBaseSettingsFragment {
 
     private static boolean isGreyingKey(String key) {
         return Settings.KEY_INLINE_IMAGES.equals(key) || Settings.KEY_INLINE_VIDEOS.equals(key)
-                || Settings.KEY_INLINE_TABLES.equals(key);
+                || Settings.KEY_INLINE_TABLES.equals(key) || Settings.KEY_INLINE_MEDIA_TAP_EXPAND.equals(key);
     }
 
     /**
@@ -92,13 +92,22 @@ public class RevancedSettingsFragment extends RifBaseSettingsFragment {
      * tables-only mode images and videos count as off):
      * long press (its delay slider follows it by its own dependency) needs images, videos or
      * tables; the size settings (their sliders follow their limit boxes) need images or videos.
+     * the image and video sub-settings need their kind. Tap-to-expand counts as media for all of
+     * these (its media uses them), and is itself enabled only while images or videos is off.
      * A preference that isn't on the screen (tables-only mode drops some) is skipped.
      */
     private void applyGreying(boolean platinum) {
         boolean images = Settings.inlineImages();
         boolean videos = Settings.inlineVideos();
         boolean tables = Settings.inlineTables();
-        boolean media = images || videos;
+        boolean tap = Settings.tapExpandActive();
+        boolean media = images || videos || tap;
+        setEnabled(platinum, Settings.KEY_INLINE_MEDIA_TAP_EXPAND, !(images && videos));
+        setEnabled(platinum, Settings.KEY_INLINE_IMAGES_HIDE_URL, images || tap);
+        setEnabled(platinum, Settings.KEY_INLINE_ALBUM_NAVIGATION, images || tap);
+        setEnabled(platinum, Settings.KEY_INLINE_VIDEOS_AUTOPLAY, videos || tap);
+        setEnabled(platinum, Settings.KEY_INLINE_VIDEOS_HIDE_URL, videos || tap);
+        setEnabled(platinum, Settings.KEY_INLINE_VIDEOS_PROGRESS_BAR, videos || tap);
         setEnabled(platinum, Settings.KEY_INLINE_IMAGES_LONG_PRESS_SELECT, media || tables);
         setEnabled(platinum, Settings.KEY_INLINE_IMAGES_SCALE, media);
         setEnabled(platinum, Settings.KEY_INLINE_IMAGES_LIMIT_WIDTH, media);
