@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-13T07:14:39",
-  "description": "Test build, not a release. For stable builds use main/bundles/stable.json.\n\nInline media: new \"Tap media links to show them inline\" (off) for image/video links when inline images or videos are off. New hide button on inline media (on) to collapse media back to its link; by default only on the selected comment, and not on small media.\n",
-  "download_url": "https://raw.githubusercontent.com/MojiRS/revanced-rif-patches/test-builds/patches-1.11.0-dev19.rvp",
+  "created_at": "2026-12-13T17:01:53",
+  "description": "Test build, not a release. For stable builds use main/bundles/stable.json.\n\n- Hides stray \ufffc placeholder characters in comments and posts (I-78).\n",
+  "download_url": "https://raw.githubusercontent.com/MojiRS/revanced-rif-patches/test-builds/patches-1.11.0-dev20.rvp",
   "signature_download_url": "N/A",
-  "version": "v1.11.0-dev19"
+  "version": "v1.11.0-dev20"
 }
