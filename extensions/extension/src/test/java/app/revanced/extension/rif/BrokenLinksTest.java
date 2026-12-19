@@ -190,4 +190,19 @@ public class BrokenLinksTest {
         // ")(" leaves one unclosed "(".
         assertEquals(1, BrokenLinks.missingParens("https://x.org/a)(b", "w)", 1));
     }
+
+    @Test
+    public void parensSpanGoneIsSkipped() {
+        // getSpanEnd() is -1 for a span an earlier delete removed.
+        assertEquals(0, BrokenLinks.missingParens("https://x.org/Foo_(bar", "w))", -1));
+    }
+
+    @Test
+    public void parensStopAtAnotherLink() {
+        // "w))": the second ')' is the whole text of another link: only the first is taken.
+        assertEquals(1, BrokenLinks.stopAtRanges(ranges(2, 3), 1, 2));
+        assertEquals(0, BrokenLinks.stopAtRanges(ranges(1, 2), 1, 2));
+        assertEquals(2, BrokenLinks.stopAtRanges(ranges(3, 4), 1, 2));
+        assertEquals(2, BrokenLinks.stopAtRanges(NONE, 1, 2));
+    }
 }

@@ -102,12 +102,22 @@ public final class BrokenLinks {
         // stay valid whatever the order.
         for (URLSpan span : ssb.getSpans(0, ssb.length(), URLSpan.class)) {
             String href = span.getURL();
+            // A span an earlier delete removed (its text was only ')') has no position now.
+            int start = ssb.getSpanStart(span);
             int end = ssb.getSpanEnd(span);
+            if (start < 0 || end < 0) continue;
             int take = missingParens(href, ssb, end);
+            if (take == 0) continue;
+            // A ')' that is the text of another link isn't ours to take.
+            List<int[]> others = new ArrayList<>();
+            for (URLSpan other : ssb.getSpans(end, Math.min(end + take, ssb.length()), URLSpan.class)) {
+                if (other == span) continue;
+                others.add(new int[]{ssb.getSpanStart(other), ssb.getSpanEnd(other)});
+            }
+            take = stopAtRanges(others, end, take);
             if (take == 0) continue;
             StringBuilder fixed = new StringBuilder(href);
             for (int i = 0; i < take; i++) fixed.append(')');
-            int start = ssb.getSpanStart(span);
             int flags = ssb.getSpanFlags(span);
             ssb.removeSpan(span);
             ssb.delete(end, end + take);
@@ -121,7 +131,7 @@ public final class BrokenLinks {
      * is balanced or the next character isn't {@code )}.
      */
     static int missingParens(String href, CharSequence text, int end) {
-        if (href == null) return 0;
+        if (href == null || end < 0) return 0;
         int open = 0;
         for (int i = 0; i < href.length(); i++) {
             char c = href.charAt(i);
@@ -131,6 +141,17 @@ public final class BrokenLinks {
         int take = 0;
         while (take < open && end + take < text.length() && text.charAt(end + take) == ')') {
             take++;
+        }
+        return take;
+    }
+
+    /**
+     * Of the {@code take} characters from {@code end}, how many come before the first one
+     * that lies in one of {@code ranges} ({@code [start, end)}).
+     */
+    static int stopAtRanges(List<int[]> ranges, int end, int take) {
+        for (int i = 0; i < take; i++) {
+            if (contains(ranges, end + i)) return i;
         }
         return take;
     }
