@@ -35,17 +35,17 @@ public class BrokenLinksTest {
 
     @Test
     public void strayAtParagraphStart() {
-        assertEquals(Arrays.asList(0), BrokenLinks.strayIndices("￼The Eagles", NONE));
+        assertEquals(Arrays.asList(0), BrokenLinks.strayIndices("\uFFFCThe Eagles", NONE));
     }
 
     @Test
     public void coveredPlaceholderKept() {
-        assertTrue(BrokenLinks.strayIndices("a￼b", ranges(1, 2)).isEmpty());
+        assertTrue(BrokenLinks.strayIndices("a\uFFFCb", ranges(1, 2)).isEmpty());
     }
 
     @Test
     public void strayMixed() {
-        String t = "￼a￼b￼\n￼";
+        String t = "\uFFFCa\uFFFCb\uFFFC\n\uFFFC";
         assertEquals(Arrays.asList(0, 4, 6), BrokenLinks.strayIndices(t, ranges(2, 3)));
     }
 
