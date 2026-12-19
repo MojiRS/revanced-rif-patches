@@ -187,6 +187,22 @@ public class TableModelTest {
     }
 
     @Test
+    public void rangeNeedsCellsRepairedLikeTheBody() {
+        // "Fix broken markdown links" moved the ')' of "[Mercury](.../Mercury_(planet))" into
+        // the link and out of the body's text, but the raw cell still says "Mercury)": no
+        // match until the cell is repaired the same way (InlineTables does that on a miss).
+        String body = "x\n\n" + TableModel.LINK_TEXT + "\n\nMercury 1 \n\ntail";
+        int linkStart = body.indexOf(TableModel.LINK_TEXT);
+        int linkEnd = linkStart + TableModel.LINK_TEXT.length();
+        String[][] raw = {{"Mercury)", "1"}};
+        String[][] repaired = {{"Mercury", "1"}};
+        assertNull(TableModel.flattenedRange(body, linkStart, linkEnd, texts(raw)));
+        int[] range = TableModel.flattenedRange(body, linkStart, linkEnd, texts(repaired));
+        assertNotNull(range);
+        assertEquals("tail", body.substring(range[1] + 2));
+    }
+
+    @Test
     public void rangeNeverEatsFollowingTextEvenWhenItLooksLikeACell() {
         // The next paragraph starts with what the table's last cell says; only the table's own
         // characters are consumed.
