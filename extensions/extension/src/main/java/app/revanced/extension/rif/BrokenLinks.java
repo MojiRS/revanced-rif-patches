@@ -65,6 +65,7 @@ public final class BrokenLinks {
             if (!(body instanceof SpannableStringBuilder)) return;
             SpannableStringBuilder ssb = (SpannableStringBuilder) body;
             stripStray(ssb);
+            repairUnbalanced(ssb);
             if (ssb.length() < 8 || ssb.toString().indexOf("](") < 0) return;
 
             List<int[]> urls = new ArrayList<>();
@@ -86,6 +87,52 @@ public final class BrokenLinks {
         } catch (RuntimeException e) {
             Log.w(TAG, "repair failed; body left as is", e);
         }
+    }
+
+    /**
+     * Snudown ends a link's URL at the first {@code )} without counting {@code (}, so
+     * {@code [w](https://en.wikipedia.org/wiki/Foo_(bar))} arrives as a link to
+     * {@code .../Foo_(bar} followed by a literal {@code )}. Moves such {@code )} characters
+     * back into the href (up to the number of unclosed {@code (}), so they are part of the
+     * link again instead of text after it.
+     */
+    private static void repairUnbalanced(SpannableStringBuilder ssb) {
+        if (ssb.toString().indexOf(')') < 0) return;
+        // Each repair only deletes text after its own span, so the other spans' offsets
+        // stay valid whatever the order.
+        for (URLSpan span : ssb.getSpans(0, ssb.length(), URLSpan.class)) {
+            String href = span.getURL();
+            int end = ssb.getSpanEnd(span);
+            int take = missingParens(href, ssb, end);
+            if (take == 0) continue;
+            StringBuilder fixed = new StringBuilder(href);
+            for (int i = 0; i < take; i++) fixed.append(')');
+            int start = ssb.getSpanStart(span);
+            int flags = ssb.getSpanFlags(span);
+            ssb.removeSpan(span);
+            ssb.delete(end, end + take);
+            ssb.setSpan(new URLSpan(fixed.toString()), start, end, flags);
+        }
+    }
+
+    /**
+     * How many {@code )} right after {@code end} in {@code text} belong to {@code href}: its
+     * unclosed {@code (} count, capped by the run of {@code )} that follows. 0 when the href
+     * is balanced or the next character isn't {@code )}.
+     */
+    static int missingParens(String href, CharSequence text, int end) {
+        if (href == null) return 0;
+        int open = 0;
+        for (int i = 0; i < href.length(); i++) {
+            char c = href.charAt(i);
+            if (c == '(') open++;
+            else if (c == ')' && open > 0) open--;
+        }
+        int take = 0;
+        while (take < open && end + take < text.length() && text.charAt(end + take) == ')') {
+            take++;
+        }
+        return take;
     }
 
     /**
