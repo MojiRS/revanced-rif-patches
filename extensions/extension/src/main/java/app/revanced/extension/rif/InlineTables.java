@@ -137,7 +137,7 @@ public final class InlineTables {
             body.removeSpan(o);
         }
         TableSpan span = new TableSpan(rows, table.columns, links);
-        body.replace(range[0], range[1], "￼");
+        body.replace(range[0], range[1], "\uFFFC");
         body.setSpan(span, range[0], range[0] + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         // Top priority so rif's movement method (which takes the first ClickableSpan under the
         // tap) picks this one.

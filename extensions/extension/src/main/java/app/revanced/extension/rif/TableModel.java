@@ -283,9 +283,9 @@ final class TableModel {
     /** A long word's break leaves at least this many code points on each side. */
     static final int MIN_FRAGMENT_CHARS = 3;
     /** Hyphen drawn after the first fragment of a word broken with no punctuation to break at. */
-    static final char HYPHEN = '‐';
+    static final char HYPHEN = '\u2010';
     /** Zero-width space: a line-break opportunity that draws nothing. */
-    static final char ZWSP = '​';
+    static final char ZWSP = '\u200B';
 
     /** Punctuation a word may break after (the break goes after it, so the mark stays on the first line). */
     static boolean isBreakChar(int cp) {
