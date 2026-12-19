@@ -121,17 +121,21 @@ public final class InlineTables {
             return;
         }
         List<List<CellData>> rows = new ArrayList<>();
-        List<String> texts = new ArrayList<>();
         for (List<TableModel.Cell> row : table.rows) {
             List<CellData> out = new ArrayList<>();
-            for (TableModel.Cell cell : row) {
-                CellData data = buildCell(cell);
-                out.add(data);
-                texts.add(data.text.toString());
-            }
+            for (TableModel.Cell cell : row) out.add(buildCell(cell));
             rows.add(out);
         }
-        int[] range = TableModel.flattenedRange(body, start, end, texts);
+        int[] range = TableModel.flattenedRange(body, start, end, cellTexts(rows));
+        if (range == null) {
+            // "Fix broken markdown links" repaired the body (a ')' moved into a link, stray
+            // placeholders gone, [label](u/name) cut to its label) before this ran, but the
+            // cells come from the raw HTML: repair them the same way and look again.
+            for (List<CellData> row : rows) {
+                for (CellData data : row) BrokenLinks.repair(data.text);
+            }
+            range = TableModel.flattenedRange(body, start, end, cellTexts(rows));
+        }
         if (range == null) {
             Log.w(TAG, "table " + n + ": the body's text doesn't match its cells; left as it was");
             return;
@@ -157,6 +161,15 @@ public final class InlineTables {
         // tap) picks this one.
         body.setSpan(new TableClickSpan(span, popout), range[0], range[0] + 1,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | Spanned.SPAN_PRIORITY);
+    }
+
+    /** The cells' plain texts, row by row. */
+    private static List<String> cellTexts(List<List<CellData>> rows) {
+        List<String> texts = new ArrayList<>();
+        for (List<CellData> row : rows) {
+            for (CellData data : row) texts.add(data.text.toString());
+        }
+        return texts;
     }
 
     /**
