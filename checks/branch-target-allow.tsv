@@ -1,0 +1,5 @@
+# Reviewed, intended cases where an original branch jumps past code a patch inserted. Signatures and one instruction only.
+# Columns: rif method (as printed), the instruction right after the inserted block, why.
+# Obfuscated names differ per build: one row per build.
+t2.c.F4:()V	return-void	Keep reply box above keyboard: the hook takes the dialog's Window; the skipping branches are rif's null checks of the dialog and window
+u2.c.u4:()V	return-void	Keep reply box above keyboard: the hook takes the dialog's Window; the skipping branches are rif's null checks of the dialog and window
