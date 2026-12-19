@@ -220,5 +220,9 @@ public class InlineImagesTest {
         assertFalse(InlineImages.needsBreakAt("see \uFFFC", 5));
         assertFalse(InlineImages.needsBreakAt("see \uFFFC\n\nnext", 5));
         assertFalse(InlineImages.needsBreakAt("x", 7));
+        // rif's render task appends one space to every body: spaces alone don't need a break.
+        assertFalse(InlineImages.needsBreakAt("see ￼ ", 5));
+        assertFalse(InlineImages.needsBreakAt("see ￼ \nnext", 5));
+        assertTrue(InlineImages.needsBreakAt("see ￼ more", 5));
     }
 }

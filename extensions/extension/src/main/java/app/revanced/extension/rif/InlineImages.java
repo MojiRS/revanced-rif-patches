@@ -436,10 +436,18 @@ public final class InlineImages {
     /**
      * True if a line break should follow media that ends at [pos]: there is text after it
      * that isn't already on a new line. Text from the same paragraph would otherwise sit
-     * beside the bottom of an image narrower than the screen.
+     * beside the bottom of an image narrower than the screen. Spaces alone before the end of
+     * the text or a line break don't count (rif's render task always appends one space to the
+     * body, which would otherwise become an empty last line).
      */
     static boolean needsBreakAt(CharSequence text, int pos) {
-        return pos >= 0 && pos < text.length() && text.charAt(pos) != '\n';
+        if (pos < 0 || pos >= text.length()) return false;
+        for (int i = pos; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\n') return false;
+            if (c != ' ') return true;
+        }
+        return false;
     }
 
     // What breakAfter() did.
