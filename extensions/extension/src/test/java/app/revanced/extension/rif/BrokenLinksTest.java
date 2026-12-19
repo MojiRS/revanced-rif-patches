@@ -10,7 +10,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-/** JVM tests for {@link BrokenLinks#find}, the matcher; the span editing needs Android. */
+/** JVM tests for {@link BrokenLinks}' pure helpers; the span editing needs Android. */
 public class BrokenLinksTest {
 
     private static final List<int[]> NONE = Collections.emptyList();
@@ -134,5 +134,60 @@ public class BrokenLinksTest {
         List<BrokenLinks.Fix> f = BrokenLinks.find(t,
                 ranges(at(t, "u/aa", 0)[0], at(t, "u/aa", 0)[1], at(t, "u/bb", 0)[0], at(t, "u/bb", 0)[1]), NONE);
         assertEquals(Arrays.asList("/u/aa", "/u/bb"), Arrays.asList(f.get(0).href, f.get(1).href));
+    }
+
+    // missingParens: snudown cuts [w](https://x.org/Foo_(bar)) to href ".../Foo_(bar" + text ")".
+
+    @Test
+    public void parensOneMissing() {
+        String t = "see w) now";
+        assertEquals(1, BrokenLinks.missingParens("https://en.wikipedia.org/wiki/Mercury_(planet", t, 5));
+    }
+
+    @Test
+    public void parensTwoMissingNested() {
+        String t = "w)) end";
+        assertEquals(2, BrokenLinks.missingParens("https://x.org/A_(b_(c", t, 1));
+    }
+
+    @Test
+    public void parensCappedByDeficit() {
+        // Link inside a parenthetical: only the URL's own ")" is taken.
+        String t = "(see w))";
+        assertEquals(1, BrokenLinks.missingParens("https://x.org/Foo_(bar", t, 6));
+    }
+
+    @Test
+    public void parensCappedByAvailable() {
+        String t = "w) x)";
+        assertEquals(1, BrokenLinks.missingParens("https://x.org/A_(b_(c", t, 1));
+    }
+
+    @Test
+    public void parensBalancedHrefUntouched() {
+        String t = "(see w)";
+        assertEquals(0, BrokenLinks.missingParens("https://x.org/Foo_(bar)", t, 6));
+    }
+
+    @Test
+    public void parensNoCloserAfter() {
+        assertEquals(0, BrokenLinks.missingParens("https://x.org/Foo_(bar", "w and more", 1));
+    }
+
+    @Test
+    public void parensAtEndOfText() {
+        assertEquals(0, BrokenLinks.missingParens("https://x.org/Foo_(bar", "w", 1));
+    }
+
+    @Test
+    public void parensPlainHref() {
+        assertEquals(0, BrokenLinks.missingParens("https://x.org/a", "w)", 1));
+        assertEquals(0, BrokenLinks.missingParens(null, "w)", 1));
+    }
+
+    @Test
+    public void parensCloserBeforeOpenerIgnored() {
+        // ")(" leaves one unclosed "(".
+        assertEquals(1, BrokenLinks.missingParens("https://x.org/a)(b", "w)", 1));
     }
 }
