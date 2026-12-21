@@ -19,7 +19,7 @@ The Morphe port of these patches can be found [here](https://github.com/MojiRS/m
 | **Fix share links**               | Opens Reddit share links (reddit.com/r/…/s/…) directly in rif instead of bouncing through the browser, and fixes reddit.com/media image links. |
 | **Repair broken gallery images**  | Shows the images of galleries that fail to load because Reddit marks some of their images as failed.                                           |
 | **Keep reply box above keyboard** | Keeps the reply box unobscured above the keyboard.                                                                                             |
-| **Fix broken markdown links**     | Shows links like `[name](u/name)` as links instead of raw text.                                                                                |
+| **Fix broken markdown links**     | Repairs markdown links Reddit renders wrongly, like `[name](u/name)` and links with parentheses, and hides stray placeholder characters.                                        |
 | **Hide blocked mod comments**     | Adds a setting to hide mod comments from blocked users (off by default).                                                                       |
 | **Reddit image hosting**          | Allows uploading media in posts and comments directly to Reddit for hosting. Replaces rif's broken imgur hosting.                              |
 | **Fix history import**            | Makes "Import settings" restore the history from backups made with "Export settings and history".                                              |

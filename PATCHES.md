@@ -135,13 +135,15 @@ How it works: a hook right after rif's dialog base class sets the dialog window'
 
 ## Fix broken markdown links
 
-Shows links like `[name](u/name)` as links instead of raw text.
+Repairs markdown links Reddit renders wrongly, like `[name](u/name)` and links with parentheses, and hides stray placeholder characters.
 
-Reddit's markdown renderer rejects a link whose target has no scheme and no leading slash, such as `[Spez](u/spez)` or `[the sub](r/AskReddit)`. It sends the source as plain text with only the `u/…` and `r/…` pieces underlined, so rif shows the brackets and parentheses. (New Reddit shows these as links, so authors don't notice.) This patch turns each such link into its label, as one link to the user or subreddit, which opens like rif's other username and subreddit links and appears once in the links list. Only `u/name` and `r/name` targets (with or without a slash in front or behind) are repaired; other targets, such as `[x](example.com)`, and text in code are left alone. Works in comments, text posts and messages.
+Reddit's markdown renderer rejects a link whose target has no scheme and no leading slash, such as `[Spez](u/spez)` or `[the sub](r/AskReddit)`. It sends the source as plain text with only the `u/…` and `r/…` pieces underlined, so rif shows the brackets and parentheses. (New Reddit shows these as links, so authors don't notice.) This patch turns each such link into its label, as one link to the user or subreddit, which opens like rif's other username and subreddit links and appears once in the links list. Only `u/name` and `r/name` targets (with or without a slash in front or behind) get this repair; other targets, such as `[x](example.com)`, and text in code are left alone.
+
+Reddit also cuts a link whose URL contains parentheses, such as `[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet))`, at the first `)`, leaving the rest as a stray `)` after the label. The patch moves that `)` back into the link. It also hides the stray `￼` placeholder character some comments start with. Works in comments, text posts and messages.
 
 No settings.
 
-How it works: a hook in rif's body renderer, after the body's HTML becomes styled text and before rif turns its link spans into tappable links, calls the extension. It finds `[label](target)` where the target is `u/name` or `r/name` and Reddit has underlined the target (which also excludes code), replaces the whole text with the label, drops the underlines inside it and puts one link on the label. Any failure leaves the body as it was.
+How it works: a hook in rif's body renderer, after the body's HTML becomes styled text and before rif turns its link spans into tappable links, calls the extension. It first removes stray U+FFFC characters, then finds `[label](target)` where the target is `u/name` or `r/name` and Reddit has underlined the target (which also excludes code), replaces the whole text with the label, drops the underlines inside it and puts one link on the label. For each link whose URL has more `(` than `)`, it moves up to that many `)` from right after the link into the URL. Any failure leaves the body as it was.
 
 ## Hide blocked mod comments
 
