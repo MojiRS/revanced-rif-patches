@@ -426,8 +426,8 @@ final class MediaToggle {
                                   ExpandClickSpan expand) {
         int s = t.getSpanStart(span), e = t.getSpanEnd(span);
         if (s < 0 || e <= s) return false;
-        // Below the link: the "\n￼" line embed() inserted goes again.
-        if (pl.below && !(s >= 1 && e == s + 1 && t.charAt(s - 1) == '\n' && t.charAt(s) == '￼')) return false;
+        // Below the link: the "\n\uFFFC" line embed() inserted goes again.
+        if (pl.below && !(s >= 1 && e == s + 1 && t.charAt(s - 1) == '\n' && t.charAt(s) == '\uFFFC')) return false;
         boolean dropBreak = pl.breakKind != InlineImages.BREAK_NONE && e < t.length() && t.charAt(e) == '\n';
         String restored = dropBreak && pl.breakKind == InlineImages.BREAK_REPLACED_SPACE ? " " : "";
         t.removeSpan(span);
@@ -450,7 +450,7 @@ final class MediaToggle {
                 t.removeSpan(expand);
                 int start = ls, end = le;
                 if (pl.below) {
-                    t.insert(le, "\n￼");
+                    t.insert(le, "\n\uFFFC");
                     pl.breakKind = InlineImages.breakAfter(t, le + 2);
                     start = le + 1;
                     end = le + 2;
