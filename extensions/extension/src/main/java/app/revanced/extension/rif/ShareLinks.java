@@ -168,7 +168,8 @@ public final class ShareLinks {
      * on the poll's own post page (rif's link, before the poll block replaces it, or if its fetch
      * failed; or a link to it in one of its comments), open in the default browser like a tap on
      * the block, at a URL Firefox won't hand back to rif (rif's own external open of /poll/ would
-     * loop there). Anywhere else it opens the post, which shows the block.
+     * loop there). Anywhere else it opens the post, which shows the block. Without Inline comment
+     * images there is no block (and no telling where the tap was), so it always opens the browser.
      */
     private static boolean interceptPoll(String url, String pollId, String p1, Object p2, String p3,
                                          String p4, boolean p5, Object p6, Object p7, Context ctx,
@@ -185,7 +186,7 @@ public final class ShareLinks {
             if (ctx == null) return false;
         }
         final Context context = ctx;
-        if (external || Polls.onPostPage(pollId)) {
+        if (external || !Polls.hooked() || Polls.onPostPage(pollId)) {
             MAIN.post(() -> Polls.openInBrowser(context, pollId));
             return true;
         }

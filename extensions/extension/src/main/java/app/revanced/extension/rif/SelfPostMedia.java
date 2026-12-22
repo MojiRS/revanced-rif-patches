@@ -861,7 +861,11 @@ public final class SelfPostMedia {
             refs = withProbedExtensions(text, refs, new Prober() {
                 @Override
                 public boolean served(String url) {
-                    return GalleryRepair.headOk(url);
+                    try {
+                        return GalleryRepair.headOk(url);
+                    } catch (IOException e) {
+                        return false; // no answer
+                    }
                 }
             }, settled);
             // No new image and no placeholder to repair: the edit goes out as rif has it.

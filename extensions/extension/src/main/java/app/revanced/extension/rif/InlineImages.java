@@ -345,7 +345,10 @@ public final class InlineImages {
                         media = result instanceof Media ? (Media) result : null;
                         p.task = null;
                     }
-                    if (media == null) continue;
+                    if (media == null) {
+                        offerTap(body, p.link, tapSpan(body, p.link));
+                        continue;
+                    }
                     int start = body.getSpanStart(p.link);
                     int end = body.getSpanEnd(p.link);
                     if (start < 0 || end < 0 || start >= end) {
@@ -418,6 +421,24 @@ public final class InlineImages {
         // An imgur album holds images, or a video alone.
         if (IMGUR_ALBUM.matcher(url).matches()) return !images || !videos;
         return !images && (giphyImageUrl(url) != null || isDirectImage(url) || isResolvableHost(url));
+    }
+
+    /**
+     * Tap to expand for a link that was loaded as a kind that's on but showed nothing (an imgur album not
+     * known until then to hold the other kind): its tap handler, or null if it isn't offered.
+     */
+    private static MediaToggle.ExpandClickSpan tapSpan(Spannable body, URLSpan link) {
+        if (!Settings.tapExpandActive()) return null;
+        if (!mightExpand(link.getURL(), Settings.inlineImages(), Settings.inlineVideos())) return null;
+        return new MediaToggle.ExpandClickSpan(body, link, null);
+    }
+
+    /** Puts [expand] (or nothing, if null) over [link]'s text in [text], a body or a TextView's copy of it. */
+    private static void offerTap(Spannable text, URLSpan link, MediaToggle.ExpandClickSpan expand) {
+        if (expand == null) return;
+        int start = text.getSpanStart(link), end = text.getSpanEnd(link);
+        if (start < 0 || end <= start) return;
+        text.setSpan(expand, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | Spanned.SPAN_PRIORITY);
     }
 
     /** Records where [built]'s media sits in [body], for the hide button (MediaToggle). */
@@ -587,9 +608,15 @@ public final class InlineImages {
             int breakKind = p.marker.breakKind;
             swap(body, p, built);
             if (built != null) place(built, body, p.link, breakKind);
+            // Not after a tap: that link opens as usual from now on.
+            MediaToggle.ExpandClickSpan expand = built == null && !p.forced ? tapSpan(body, p.link) : null;
+            offerTap(body, p.link, expand);
             for (TextView tv : showing) {
                 CharSequence text = tv.getText();
-                if (text != body && text instanceof Spannable && !swap((Spannable) text, p, built)) {
+                boolean copy = text != body && text instanceof Spannable;
+                boolean swapped = !copy || swap((Spannable) text, p, built);
+                if (copy && swapped) offerTap((Spannable) text, p.link, expand);
+                if (!swapped) {
                     // Its copy of the text can't take the change (a line to insert or
                     // delete, and the copy isn't Editable): show the changed body instead,
                     // as rif's next bind would. Same span objects, so GIFs and videos

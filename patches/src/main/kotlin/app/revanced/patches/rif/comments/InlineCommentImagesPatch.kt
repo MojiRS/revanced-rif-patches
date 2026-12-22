@@ -416,6 +416,11 @@ val inlineCommentImagesPatch = bytecodePatch(
                 """,
             ) ?: throw PatchException("Polls.rifUserAgent not found")
 
+        // Tells Fix share links' poll handling that the bind hook above is there.
+        proxy(classes.first { it.type == POLLS_EXTENSION }).mutableClass.methods
+            .firstOrNull { it.name == "hooked" }?.addInstructions(0, "const/4 v0, 0x1\nreturn v0")
+            ?: throw PatchException("Polls.hooked not found")
+
         // Sideways scrolling of wide tables: frameTouch(frame, event) at the entry of the body frame's
         // dispatchTouchEvent; true = the touch is ours, return true. p0 = frame, p1 = event; v0 is a scratch
         // local (5 registers, 2 parameters in both builds).

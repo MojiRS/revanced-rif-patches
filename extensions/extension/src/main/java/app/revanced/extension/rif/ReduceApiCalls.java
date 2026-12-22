@@ -7,7 +7,6 @@ import android.os.SystemClock;
 import android.util.Log;
 
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -68,6 +67,7 @@ public final class ReduceApiCalls {
     public static void subscriptionSyncStarted(Context ctx) {
         try {
             String account = account(ctx);
+            ABOUT.account(account);
             if (account != null) LAST_SYNC.put(account, SystemClock.elapsedRealtime());
         } catch (Throwable t) {
             Log.w(TAG, "subscription sync stamp failed", t);
@@ -86,15 +86,14 @@ public final class ReduceApiCalls {
 
     // ---- Subreddit about.json (the about loader's onPreExecute and its response parser) ----
 
-    private static final ConcurrentHashMap<String, Long> ABOUT_LOADED = new ConcurrentHashMap<>();
-    private static final int ABOUT_CAP = 200;
+    private static final AboutCache ABOUT = new AboutCache();
 
     /** True when this subreddit's about info was loaded less than 30 minutes ago, so rif's load can be cancelled. */
     public static boolean skipAboutLoad(String name) {
         try {
-            if (name == null || !Settings.apiSubredditInfo30Min()) return false;
-            return ApiThrottle.isFresh(ABOUT_LOADED.get(name.toLowerCase(Locale.ROOT)), SystemClock.elapsedRealtime(),
-                    ApiThrottle.ABOUT_TTL_MS);
+            if (name == null) return false;
+            boolean fresh = ABOUT.freshAtStart(name, account(), SystemClock.elapsedRealtime());
+            return fresh && Settings.apiSubredditInfo30Min();
         } catch (Throwable t) {
             Log.w(TAG, "about check failed", t);
             return false;
@@ -105,10 +104,21 @@ public final class ReduceApiCalls {
     public static void aboutLoaded(String name) {
         try {
             if (name == null) return;
-            if (ABOUT_LOADED.size() >= ABOUT_CAP) ABOUT_LOADED.clear();
-            ABOUT_LOADED.put(name.toLowerCase(Locale.ROOT), SystemClock.elapsedRealtime());
+            ABOUT.loaded(name, account(), SystemClock.elapsedRealtime());
         } catch (Throwable t) {
             Log.w(TAG, "about stamp failed", t);
+        }
+    }
+
+    /**
+     * Called after rif removed subreddits from its list ("Reset subreddits", "Delete all", Remove) or cleared the
+     * moderator flags (logout): the next about load writes them again, so none may be skipped.
+     */
+    public static void forgetAbouts() {
+        try {
+            ABOUT.forget();
+        } catch (Throwable t) {
+            Log.w(TAG, "about reset failed", t);
         }
     }
 
@@ -187,10 +197,25 @@ public final class ReduceApiCalls {
         }
     }
 
-    /** Called with the gallery a load delivered (null when it failed: not kept). rif has already rejected incomplete ones. */
+    /** Called when the gallery page loads its gallery: a refresh ([refresh] true) has to ask Reddit again. */
+    public static void galleryOpened(String id, boolean refresh) {
+        try {
+            if (id == null || !refresh) return;
+            synchronized (GALLERIES) {
+                GALLERIES.remove(id);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "gallery refresh failed", t);
+        }
+    }
+
+    /**
+     * Called with the gallery a load delivered (null when it failed: not kept). rif has already rejected galleries with
+     * broken images; one that Repair broken gallery images may have cut short isn't kept either, so reopening tries again.
+     */
     public static void galleryLoaded(String id, Object thing) {
         try {
-            if (id == null || thing == null || !Settings.apiSkipDuplicates()) return;
+            if (id == null || thing == null || !Settings.apiSkipDuplicates() || GalleryRepair.cutShort(id)) return;
             synchronized (GALLERIES) {
                 GALLERIES.put(id, new CachedGallery(thing, SystemClock.elapsedRealtime()));
             }

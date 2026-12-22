@@ -9,13 +9,17 @@ import org.json.JSONTokener;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -42,15 +46,25 @@ public final class GalleryRepair {
     // The extension that hit last: galleries are usually uploaded in one format.
     private static volatile String lastHit;
 
+    // Post ids of galleries whose last repair left out an image that may exist: its lookup got no
+    // answer, or was skipped.
+    private static final Set<String> CUT_SHORT = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private static final int CUT_SHORT_CAP = 100;
+
     private GalleryRepair() {}
+
+    /** True if the last repair of this post's gallery may have left out images that exist. */
+    static boolean cutShort(String postId) {
+        return CUT_SHORT.contains(postId);
+    }
 
     static void forgetLastHit() {
         lastHit = null;
     }
 
-    /** Whether an image exists at the URL. */
+    /** Whether an image exists at the URL; throws if that couldn't be found out (a timeout). */
     interface Probe {
-        boolean exists(String url);
+        boolean exists(String url) throws IOException;
     }
 
     /** Hook target: returns the stream rif should parse, never null for a non-null input. */
@@ -97,6 +111,8 @@ public final class GalleryRepair {
         JSONObject post = listing.getJSONObject("data").getJSONArray("children")
                 .getJSONObject(0).getJSONObject("data");
         JSONObject meta = post.optJSONObject("media_metadata");
+        String postId = post.optString("id");
+        CUT_SHORT.remove(postId);
         JSONObject galleryData = post.optJSONObject("gallery_data");
         JSONArray items = galleryData == null ? null : galleryData.optJSONArray("items");
         if (meta == null || items == null) return original;
@@ -112,6 +128,7 @@ public final class GalleryRepair {
         JSONArray kept = new JSONArray();
         int usable = 0;
         int missed = 0;
+        boolean cutShort = false;
         long deadline = System.nanoTime() + MAX_PROBE_MS * 1_000_000L;
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
@@ -128,8 +145,14 @@ public final class GalleryRepair {
             }
             JSONObject fixed = null;
             if (missed < MAX_MISSED_ITEMS && System.nanoTime() < deadline) {
-                fixed = find(id, probe);
+                try {
+                    fixed = find(id, probe);
+                } catch (IOException e) {
+                    cutShort = true;
+                }
                 if (fixed == null) missed++;
+            } else {
+                cutShort = true;
             }
             if (fixed != null) {
                 meta.put(id, fixed);
@@ -152,6 +175,10 @@ public final class GalleryRepair {
 
         // Nothing to show: keep rif's own error message.
         if (usable == 0) return original;
+        if (cutShort) {
+            if (CUT_SHORT.size() >= CUT_SHORT_CAP) CUT_SHORT.clear();
+            CUT_SHORT.add(postId);
+        }
         return root.toString().getBytes(UTF_8);
     }
 
@@ -163,19 +190,24 @@ public final class GalleryRepair {
         return p != null && p.length() > 0;
     }
 
-    /** A rif media_metadata entry for the image behind [mediaId], or null if none is found. */
-    private static JSONObject find(String mediaId, Probe probe) {
+    /**
+     * A rif media_metadata entry for the image behind [mediaId], or null if there is none. Throws if none
+     * was found but a lookup got no answer, so there may be one.
+     */
+    private static JSONObject find(String mediaId, Probe probe) throws IOException {
         if (!MEDIA_ID.matcher(mediaId).matches()) return null;
         String first = lastHit;
         List<String> order = new ArrayList<>();
         if (first != null) order.add(first);
         for (String ext : EXTENSIONS) if (!ext.equals(first)) order.add(ext);
+        IOException noAnswer = null;
         for (String ext : order) {
             String url = "https://i.redd.it/" + mediaId + "." + ext;
             boolean hit;
             try {
                 hit = probe.exists(url);
-            } catch (Throwable t) {
+            } catch (IOException e) {
+                noAnswer = e;
                 hit = false;
             }
             if (!hit) continue;
@@ -186,6 +218,7 @@ public final class GalleryRepair {
                 return null;
             }
         }
+        if (noAnswer != null) throw noAnswer;
         return null;
     }
 
@@ -205,7 +238,7 @@ public final class GalleryRepair {
     }
 
     /** HEAD without redirects: only 200 counts (a wrong extension gives 404 with an image body). */
-    static boolean headOk(String url) {
+    static boolean headOk(String url) throws IOException {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(url).openConnection();
@@ -216,9 +249,12 @@ public final class GalleryRepair {
             // With text/html i.redd.it answers 307 to reddit.com/media.
             c.setRequestProperty("Accept", "image/*");
             c.setRequestProperty("User-Agent", InlineImages.USER_AGENT);
-            return c.getResponseCode() == 200;
-        } catch (Throwable t) {
-            return false;
+            int code = c.getResponseCode();
+            // Busy or broken right now: says nothing about the image.
+            if (code == 429 || code >= 500 || code < 0) throw new IOException("HTTP " + code);
+            return code == 200;
+        } catch (RuntimeException e) {
+            throw new IOException(e);
         } finally {
             if (c != null) c.disconnect();
         }

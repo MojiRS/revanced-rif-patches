@@ -119,6 +119,14 @@ public final class Polls {
 
     private Polls() {}
 
+    /**
+     * True when "Inline comment images" is patched in, so {@link #bind} is called and
+     * {@link #onPostPage} can tell. The patch rewrites this to return true.
+     */
+    static boolean hooked() {
+        return false;
+    }
+
     /** Stub the patch rewrites to return rif's user agent (as Spoof client leaves it). */
     static String rifUserAgent() {
         return null;

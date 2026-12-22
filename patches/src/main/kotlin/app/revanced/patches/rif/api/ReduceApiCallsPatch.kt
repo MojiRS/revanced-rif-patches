@@ -108,6 +108,14 @@ private fun Method.specialNameGate(): Int {
     return -1
 }
 
+private const val RESET_SELECTION = "favorite IS NULL OR favorite=0"
+
+private fun Method.callsContentResolver(name: String) = implementation?.instructions?.any { it.isContentResolverCall(name) } == true
+
+private fun Instruction.isContentResolverCall(name: String) = opcode == Opcode.INVOKE_VIRTUAL &&
+    ((this as ReferenceInstruction).reference as? MethodReference)
+        ?.let { it.definingClass == "Landroid/content/ContentResolver;" && it.name == name } == true
+
 private const val MAIN_ACTIVITY = "Lcom/andrewshu/android/reddit/MainActivity;"
 private const val FRAGMENT = "Landroidx/fragment/app/Fragment;"
 
@@ -435,6 +443,53 @@ private fun BytecodePatchContext.reuseSubredditInfo() {
             invoke-static { v0 }, $EXTENSION->aboutLoaded(Ljava/lang/String;)V
         """,
     )
+
+    forgetSubredditInfo()
+}
+
+/**
+ * An about load also adds the subreddit to rif's list and stores whether the account moderates it, so what's been
+ * loaded is forgotten right after rif removes either: "Reset subreddits" / "Delete all" (free `c4.u.A`, Platinum
+ * `d4.u.A`, found by its selection string), Remove in the picker (`c4.q$b.c` / `d4.q$b.c`, a dialog's click
+ * handler) and logout, which zeroes the moderator flags (`h3.d.j` / `i3.d.j`). The last two are found by the
+ * subreddit table's Uri getter, which the first one uses.
+ */
+private fun BytecodePatchContext.forgetSubredditInfo() {
+    fun only(what: String, test: (Method) -> Boolean): Method {
+        val found = classes.flatMap { it.methods }.filter(test)
+        return found.singleOrNull() ?: throw PatchException("expected one $what method, found ${found.size}")
+    }
+
+    val reset = only("subreddit reset") { it.hasConstString(RESET_SELECTION) && it.callsContentResolver("delete") }
+    val table = reset.implementation!!.instructions.firstNotNullOfOrNull { insn ->
+        ((insn as? ReferenceInstruction)?.reference as? MethodReference)?.takeIf {
+            insn.opcode == Opcode.INVOKE_STATIC && it.returnType == "Landroid/net/Uri;" && it.parameterTypes.isEmpty()
+        }
+    } ?: throw PatchException("subreddit table not found in ${reset.definingClass}->${reset.name}")
+    fun Method.usesTable() = implementation?.instructions?.any {
+        it.opcode == Opcode.INVOKE_STATIC && ((it as ReferenceInstruction).reference as? MethodReference)
+            ?.let { ref -> ref.definingClass == table.definingClass && ref.name == table.name && ref.parameterTypes.isEmpty() } == true
+    } == true
+    val remove = only("subreddit remove") {
+        it.parameterTypes.toList() == listOf("Landroid/content/DialogInterface;", "I") &&
+            it.callsContentResolver("delete") && it.usesTable()
+    }
+    val logout = only("moderator flag reset") {
+        AccessFlags.STATIC.isSet(it.accessFlags) && it.returnType == "V" && it.parameterTypes.isEmpty() &&
+            it.hasConstString("moderator") && it.callsContentResolver("update") && it.usesTable()
+    }
+
+    for ((target, call) in listOf(reset to "delete", remove to "delete", logout to "update")) {
+        val method = proxy(classes.first { it.type == target.definingClass }).mutableClass.methods.first {
+            it.name == target.name && it.parameterTypes == target.parameterTypes && it.returnType == target.returnType
+        }
+        val i = method.implementation!!.instructions.indexOfFirst { it.isContentResolverCall(call) }
+        // Its result (a row count) is unused, so nothing has to stay next to the call.
+        if (method.getInstruction(i + 1).opcode == Opcode.MOVE_RESULT) {
+            throw PatchException("unexpected use of the row count in ${method.definingClass}->${method.name}")
+        }
+        method.addInstructions(i + 1, "invoke-static { }, $EXTENSION->forgetAbouts()V")
+    }
 }
 
 /**
@@ -555,7 +610,9 @@ private fun BytecodePatchContext.loadProfilesOnce() {
  * `()V`: `new <task>(this, uri)`, then run) first asks the extension for a result from the last 10 minutes and, when
  * there is one, delivers it the way the task would (the synthetic setter the task's result callback uses) and
  * returns. The task's result callback hands each non-null result to the extension to keep. The same parsed object
- * is shown again; nothing after the parse changes it.
+ * is shown again; nothing after the parse changes it. The gallery page's `(refresh)V` load method (free `h2.b.u6`,
+ * Platinum `i2.b.j6`; found by its call of the LiveData's `(String)Bundle` helper) first drops the kept result on a
+ * refresh.
  */
 private fun BytecodePatchContext.cacheGalleries() {
     val result = galleryResultFingerprint.method
@@ -603,6 +660,30 @@ private fun BytecodePatchContext.cacheGalleries() {
             return-void
             :load
             nop
+        """,
+    )
+
+    val opens = classes.flatMap { it.methods }.filter { m ->
+        m.returnType == "V" && m.parameterTypes.toList() == listOf("Z") && m.implementation?.instructions?.any {
+            val ref = (it as? ReferenceInstruction)?.reference as? MethodReference
+            it.opcode == Opcode.INVOKE_STATIC && ref != null && ref.definingClass == outer &&
+                ref.parameterTypes.toList() == listOf("Ljava/lang/String;") && ref.returnType == "Landroid/os/Bundle;"
+        } == true
+    }
+    val open = opens.singleOrNull() ?: throw PatchException("expected one gallery page load method, found ${opens.size}")
+    val first = open.implementation!!.instructions.first()
+    val pageId = ((first as? ReferenceInstruction)?.reference as? FieldReference)
+        ?.takeIf { first.opcode == Opcode.IGET_OBJECT && it.type == "Ljava/lang/String;" }
+        ?: throw PatchException("gallery id field not found in ${open.definingClass}->${open.name}")
+    // The register rif's own first instruction loads the id into, so it's free before it.
+    val idRegister = (first as TwoRegisterInstruction).registerA
+    proxy(classes.first { it.type == open.definingClass }).mutableClass.methods.first {
+        it.name == open.name && it.parameterTypes == open.parameterTypes
+    }.addInstructions(
+        0,
+        """
+            iget-object v$idRegister, p0, ${pageId.definingClass}->${pageId.name}:Ljava/lang/String;
+            invoke-static { v$idRegister, p1 }, $EXTENSION->galleryOpened(Ljava/lang/String;Z)V
         """,
     )
 

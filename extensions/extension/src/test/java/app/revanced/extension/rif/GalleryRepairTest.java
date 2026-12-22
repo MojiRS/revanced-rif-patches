@@ -112,6 +112,49 @@ public class GalleryRepairTest {
         assertEquals(10, calls[0]); // 2 items x 5 extensions; d is never probed
     }
 
+    private static String galleryWithId(String id, String meta, String items) {
+        return gallery(meta, items).replace("{\"media_metadata\"", "{\"id\":\"" + id + "\",\"media_metadata\"");
+    }
+
+    @Test
+    public void unansweredLookupsMarkTheGalleryCutShortUntilItLoadsWhole() throws Exception {
+        String json = galleryWithId("post1", "\"a\":" + OK + ",\"b\":" + FAILED,
+                "{\"media_id\":\"a\"},{\"media_id\":\"b\"}");
+        assertEquals(1, itemCount(run(json, url -> {
+            throw new java.io.IOException("timeout");
+        })));
+        assertTrue(GalleryRepair.cutShort("post1"));
+        assertEquals(2, itemCount(run(json, url -> true)));
+        assertFalse(GalleryRepair.cutShort("post1"));
+    }
+
+    @Test
+    public void aLaterExtensionStillCountsAfterAnUnansweredLookup() throws Exception {
+        String json = galleryWithId("post2", "\"b\":" + FAILED, "{\"media_id\":\"b\"}");
+        assertEquals(1, itemCount(run(json, url -> {
+            if (url.endsWith(".png")) return true;
+            throw new java.io.IOException("timeout");
+        })));
+        assertFalse(GalleryRepair.cutShort("post2"));
+    }
+
+    @Test
+    public void imagesThatAreGoneDoNotMarkTheGallery() throws Exception {
+        String json = galleryWithId("post3", "\"a\":" + OK + ",\"b\":" + FAILED,
+                "{\"media_id\":\"a\"},{\"media_id\":\"b\"}");
+        assertEquals(1, itemCount(run(json, url -> false)));
+        assertFalse(GalleryRepair.cutShort("post3"));
+    }
+
+    @Test
+    public void skippedLookupsMarkTheGallery() throws Exception {
+        String json = galleryWithId("post4",
+                "\"a\":" + OK + ",\"b\":" + FAILED + ",\"c\":" + FAILED + ",\"d\":" + FAILED,
+                "{\"media_id\":\"a\"},{\"media_id\":\"b\"},{\"media_id\":\"c\"},{\"media_id\":\"d\"}");
+        assertEquals(1, itemCount(run(json, url -> false)));
+        assertTrue(GalleryRepair.cutShort("post4"));
+    }
+
     @Test
     public void nothingUsableKeepsTheOriginalBytes() {
         byte[] in = gallery("\"a\":" + FAILED, "{\"media_id\":\"a\"}").getBytes(UTF_8);
