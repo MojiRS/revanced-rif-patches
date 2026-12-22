@@ -6,10 +6,38 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.text.Layout;
+import android.text.style.LeadingMarginSpan;
+
 import org.junit.Test;
 
 /** JVM tests for the pure URL and text helpers in {@link InlineImages}. */
 public class InlineImagesTest {
+
+    private static LeadingMarginSpan margin(int first, int rest) {
+        return new LeadingMarginSpan() {
+            @Override
+            public int getLeadingMargin(boolean isFirst) {
+                return isFirst ? first : rest;
+            }
+
+            @Override
+            public void drawLeadingMargin(Canvas c, Paint p, int x, int dir, int top, int baseline, int bottom,
+                    CharSequence text, int start, int end, boolean isFirst, Layout layout) {
+            }
+        };
+    }
+
+    // I-82: nested lists and quotes each take their share of the line.
+    @Test
+    public void indentsAddUp() {
+        assertEquals(0, InlineImages.indent(new LeadingMarginSpan[0]));
+        assertEquals(26, InlineImages.indent(new LeadingMarginSpan[]{margin(26, 26)}));
+        assertEquals(26 + 40 + 8, InlineImages.indent(
+                new LeadingMarginSpan[]{margin(26, 26), margin(0, 40), margin(8, 0)}));
+    }
 
     // attempts(): http:// must be tried as https:// first. imgur answers plain http with a 301 to
     // https and HttpURLConnection never follows http -> https, so trying http first fails.

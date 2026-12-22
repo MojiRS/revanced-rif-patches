@@ -112,7 +112,7 @@ public final class ImageHosting {
         final String posterUrl;
         /** When the upload finished (epoch ms). */
         final long uploadedAtMs;
-        /** Sent in a post (Reddit's refusal of that post clears it again), so a new post needs a new upload. */
+        /** Sent in a post (cleared again if Reddit refuses it or it never went out), so a new post needs a new upload. */
         boolean submitted;
         /** The "post as GIF" switch's last state, for a video restored without the switch on screen. */
         boolean gif;
@@ -195,6 +195,8 @@ public final class ImageHosting {
     private static final class Fixed {
         final c<String, String>[] pairs;
         final Asset asset;
+        /** rif asked for the parameters again: the first ones went out, so the asset may be used. */
+        boolean reused;
 
         Fixed(c<String, String>[] pairs, Asset asset) {
             this.pairs = pairs;
@@ -426,6 +428,7 @@ public final class ImageHosting {
             if (fixed != null) {
                 // rif's retry of the same task: send what the first attempt sent, and expect its post.
                 Log.w(TAG, "submit retried: reusing asset " + fixed.asset.id);
+                fixed.reused = true;
                 synchronized (ASSETS) {
                     pendingPost = fixed.asset;
                 }
@@ -505,6 +508,28 @@ public final class ImageHosting {
         }
         if (task != null) FIXED.put(task, new Fixed(pairs, asset));
         return pairs;
+    }
+
+    /**
+     * The send stopped after {@link #fixParams} but before anything went out ({@link SelfPostMedia#submitParams}
+     * threw): the upload is still unused, so the next Send needs no new one. Never call this for a submit
+     * request that failed: that post may exist.
+     */
+    static void notSent(Object task) {
+        try {
+            Fixed fixed = task != null ? FIXED.get(task) : null;
+            if (fixed == null || fixed.reused) return;
+            FIXED.remove(task);
+            Asset asset = fixed.asset;
+            synchronized (ASSETS) {
+                if (pendingPost == asset) pendingPost = null;
+            }
+            asset.submitted = false;
+            persist(asset);
+            closeSocket(asset);
+        } catch (Throwable t) {
+            Log.w(TAG, "unsent asset not released", t);
+        }
     }
 
     /**

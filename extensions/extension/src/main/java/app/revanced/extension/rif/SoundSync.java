@@ -31,6 +31,8 @@ final class SoundSync {
     static final int MIN_SAMPLES = 3;
     /** A position that advances this far from the elapsed time between two ticks marks the player as coarse. */
     static final int COARSE_MS = 150;
+    /** Even steps in a row (about 3 s) after which a player marked coarse is trusted again: one stall isn't a coarse clock. */
+    static final int COARSE_CLEAR_STEPS = 10;
     /** A nudge that hasn't brought the drift down by {@link #NUDGE_PROGRESS_MS} after this long is given up on. */
     static final long NUDGE_TRIAL_MS = 4000;
     static final int NUDGE_PROGRESS_MS = 15;
@@ -69,6 +71,23 @@ final class SoundSync {
         if (drift < -NUDGE_START_MS) return SPEED_UP;
         if (drift > NUDGE_START_MS) return SLOW_DOWN;
         return NONE;
+    }
+
+    /**
+     * The even steps still needed before the sound's position is trusted (0: it is), after a step
+     * of [moved] ms in [elapsed] ms; [left] is the count before it.
+     */
+    static int coarseLeft(int left, long moved, long elapsed) {
+        return Math.abs(moved - elapsed) > COARSE_MS ? COARSE_CLEAR_STEPS : Math.max(0, left - 1);
+    }
+
+    /**
+     * True if a picture position that stood still and then moved ([moved] ms in [elapsed] ms, from
+     * the last move before it) kept up with the clock: not a stall but a video with few frames,
+     * whose position waits for the next one.
+     */
+    static boolean fewFrames(long moved, long elapsed) {
+        return elapsed - moved < COARSE_MS;
     }
 
     /** Median of the first [n] values of [a] (not modified); the upper middle for an even count. */

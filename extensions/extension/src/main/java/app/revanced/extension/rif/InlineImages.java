@@ -28,6 +28,7 @@ import android.text.TextPaint;
 import android.text.TextWatcher;
 import android.text.style.ClickableSpan;
 import android.text.style.ImageSpan;
+import android.text.style.LeadingMarginSpan;
 import android.text.style.URLSpan;
 import android.util.Log;
 import android.util.LruCache;
@@ -1354,7 +1355,7 @@ public final class InlineImages {
             Spannable sp = (Spannable) text;
             boolean changed = false;
             for (FitImageSpan span : sp.getSpans(0, sp.length(), FitImageSpan.class)) {
-                if (!span.fitWidth(avail)) continue;
+                if (!span.fitWidth(indentedWidth(sp, span, avail))) continue;
                 changed = true;
                 // A span change makes the TextView re-flow (and re-draw) that range.
                 sp.setSpan(span, sp.getSpanStart(span), sp.getSpanEnd(span), sp.getSpanFlags(span));
@@ -1369,6 +1370,23 @@ public final class InlineImages {
         } catch (Throwable t) {
             Log.w(TAG, "image fit failed", t);
         }
+    }
+
+    /**
+     * What a line with [span] has left of [avail] px: a list item's or quote's indent takes its share.
+     * A line wider than the text makes the TextView scroll sideways when the span is tapped.
+     */
+    static int indentedWidth(Spanned text, Object span, int avail) {
+        int at = text.getSpanStart(span);
+        if (at < 0) return avail;
+        return Math.max(1, avail - indent(text.getSpans(at, at + 1, LeadingMarginSpan.class)));
+    }
+
+    /** The indent [margins] give a line together (the wider of each one's first and later lines). */
+    static int indent(LeadingMarginSpan[] margins) {
+        int sum = 0;
+        for (LeadingMarginSpan m : margins) sum += Math.max(m.getLeadingMargin(true), m.getLeadingMargin(false));
+        return sum;
     }
 
     /**

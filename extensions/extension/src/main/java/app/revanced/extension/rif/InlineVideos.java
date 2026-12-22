@@ -654,14 +654,22 @@ public final class InlineVideos {
         int audioRef; // position the sound was asked to be at then
         boolean audioSettled; // the sound has advanced since, so its position can be trusted
         int audioNudge; // sound playback speed: 1 faster, -1 slower, 0 normal
-        int lastSyncVideoPos = -1;
+        // The picture is waiting (buffering, seeking, standing still) and the sound, which should be
+        // playing, is paused with it.
+        boolean audioHeld;
+        boolean buffering; // the video player said so
+        boolean audioTimed; // the pending sound start came with a seek, so it shows how long one takes
+        int lastSyncVideoPos = -1; // -1: none since the last seek or start
+        long videoMoveAt; // uptime and position of the last tick that saw the picture move
+        int videoMovePos;
+        boolean fewFrames; // the position stands still between frames: not a stall
         // Drift readings since the last sound seek (judged by their median), and whether the
         // sound's position is reported coarsely.
         final int[] driftWindow = new int[SoundSync.WINDOW];
         int driftCount;
         int lastAudioPos = -1;
         long lastAudioAt;
-        boolean audioCoarse;
+        int coarseLeft; // above 0: coarse (see SoundSync.coarseLeft)
         int audioLatency; // ms a sound seek takes to come back, measured (see syncAudio)
         long audioMoveAt; // uptime the sound position last changed
         boolean frozenTried; // already re-seeked a frozen sound once
@@ -859,6 +867,13 @@ public final class InlineVideos {
                     clearSnapshot(span, player.owner);
                     if (!player.played && !player.paused) player.played = true;
                     overlayChanged(player);
+                } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                    player.buffering = true;
+                    holdAudio(player);
+                } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                    player.buffering = false;
+                    player.lastSyncVideoPos = -1;
+                    releaseAudio(player);
                 }
                 return false;
             });
@@ -875,11 +890,8 @@ public final class InlineVideos {
                     overlayChanged(player);
                     return;
                 }
-                seek(player, 0);
-                if (!player.paused) {
-                    m.start();
-                    if (player.audio != null && player.audioPrepared && !player.muted) player.audio.start();
-                }
+                seek(player, 0); // the sound starts over once the picture is there
+                if (!player.paused) m.start();
             });
             mp.setOnErrorListener((m, what, extra) -> {
                 Log.w(TAG, "playback error " + what + "/" + extra + ": " + span.video.url);
@@ -990,18 +1002,14 @@ public final class InlineVideos {
                 pauseAudio(player);
             } else {
                 player.video.start();
-                if (player.audio != null && player.audioPrepared && !player.muted) {
-                    seekAudio(player, player.position() + player.audioLatency);
-                    player.audio.start();
-                    startSync();
-                }
+                playAudio(player);
             }
         } catch (Throwable t) {
             Log.w(TAG, "pause/resume failed", t);
         }
     }
 
-    /** Seeks to [ms] exactly (not just to a keyframe), sound included. */
+    /** Seeks to [ms] exactly (not just to a keyframe), sound included; the sound waits for the picture. */
     private static void seek(Player player, int ms) {
         if (!player.prepared) return;
         player.seekTarget = ms;
@@ -1026,6 +1034,7 @@ public final class InlineVideos {
         player.ended = false; // a seek leaves the end: play continues from there
         player.seeking = true;
         try {
+            holdAudio(player);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 player.video.seekTo(ms, MediaPlayer.SEEK_CLOSEST);
             } else {
@@ -1036,6 +1045,7 @@ public final class InlineVideos {
             player.seeking = false;
             player.seekTarget = -1;
             Log.w(TAG, "seek failed", t);
+            releaseAudio(player);
         }
     }
 
@@ -1047,10 +1057,12 @@ public final class InlineVideos {
             startSeek(player, next);
         } else {
             player.seekTarget = -1;
+            player.lastSyncVideoPos = -1;
             if (player.startAfterSeek) {
                 player.startAfterSeek = false;
                 if (!player.paused) setPaused(player, false);
             }
+            releaseAudio(player);
         }
     }
 
@@ -1076,12 +1088,8 @@ public final class InlineVideos {
                 pauseAudio(player);
             } else if (player.audio == null && tv != null) {
                 loadSound(player, tv.getContext().getApplicationContext());
-            } else if (player.audio != null && player.audioPrepared) {
-                seekAudio(player, player.position() + player.audioLatency);
-                if (!player.paused) {
-                    player.audio.start();
-                    startSync();
-                }
+            } else {
+                playAudio(player); // paused: when the picture is played again
             }
         } catch (Throwable t) {
             Log.w(TAG, "mute toggle failed", t);
@@ -1133,11 +1141,7 @@ public final class InlineVideos {
             audio.setOnPreparedListener(m -> {
                 if (player.audio != m) return;
                 player.audioPrepared = true;
-                seekAudio(player, player.position() + player.audioLatency);
-                if (!player.muted && !player.paused) {
-                    m.start();
-                    startSync();
-                }
+                playAudio(player);
             });
             audio.setOnSeekCompleteListener(m -> {
                 if (player.audio == m) player.audioSeeking = false;
@@ -1202,6 +1206,7 @@ public final class InlineVideos {
         player.audioSeeking = true;
         player.audioSeekAt = SystemClock.uptimeMillis();
         player.audioRef = ms;
+        player.audioTimed = true;
         player.audioSettled = false;
         player.driftCount = 0;
         player.lastAudioPos = -1;
@@ -1209,7 +1214,56 @@ public final class InlineVideos {
         player.audio.seekTo(ms);
     }
 
+    /** Starts the sound at the picture's position, if it should be playing: at once, or held until the picture moves. */
+    private static void playAudio(Player player) {
+        if (!needsSync(player)) return;
+        player.lastSyncVideoPos = -1;
+        player.audioHeld = player.seeking || player.buffering;
+        if (!player.audioHeld) {
+            seekAudio(player, player.position() + player.audioLatency);
+            player.audio.start();
+        }
+        startSync();
+    }
+
+    /** Pauses sound that should be playing, for as long as the picture isn't moving (see releaseAudio). */
+    private static void holdAudio(Player player) {
+        if (!needsSync(player) || player.audioHeld) return;
+        pauseAudio(player);
+        player.audioHeld = true;
+        startSync();
+    }
+
+    /** Lets held sound go on, from where the picture is now (unless it is still waiting). */
+    private static void releaseAudio(Player player) {
+        if (!player.audioHeld || player.seeking || player.buffering) return;
+        player.audioHeld = false;
+        if (!needsSync(player)) return;
+        try {
+            int videoPos = player.position();
+            int audioPos = player.audioSeeking ? player.audioRef : player.audio.getCurrentPosition();
+            if (Math.abs(audioPos - videoPos) > SoundSync.NUDGE_START_MS) {
+                seekAudio(player, videoPos + player.audioLatency);
+            } else {
+                // Already there: just start, which avoids another refill. This start doesn't show how
+                // long a seek takes.
+                player.audioTimed = false;
+                player.audioSeekAt = SystemClock.uptimeMillis();
+                player.audioRef = audioPos;
+                player.audioSettled = false;
+                player.driftCount = 0;
+                player.lastAudioPos = -1;
+                player.audioMoveAt = player.audioSeekAt;
+            }
+            player.audio.start();
+            startSync();
+        } catch (Throwable t) {
+            Log.w(TAG, "sound restart failed", t);
+        }
+    }
+
     private static void pauseAudio(Player player) {
+        player.audioHeld = false;
         if (player.audio == null || !player.audioPrepared || !player.audio.isPlaying()) return;
         setAudioSpeed(player, 0); // back to normal speed while it is playing (a paused one could restart)
         player.audio.pause();
@@ -1239,23 +1293,38 @@ public final class InlineVideos {
      * is nudged away with the sound's speed, a really large one fixed with a seek, but never
      * while a sound seek is pending, soon after one, or before the sound has started moving
      * again. Seeking makes the sound player refill and stall, so judging it then would seek
-     * again, and again.
+     * again, and again. While the picture stands still the sound is paused.
      */
     private static void syncAudio(Player player) {
         if (!needsSync(player)) return;
         try {
             long now = SystemClock.uptimeMillis();
+            if (player.seeking) return;
             int videoPos = player.position();
-            boolean videoMoved = videoPos != player.lastSyncVideoPos;
+            int before = player.lastSyncVideoPos;
             player.lastSyncVideoPos = videoPos;
-            if (player.seeking || !videoMoved) return; // a buffering picture isn't drift
+            if (videoPos == before) { // a buffering picture isn't drift
+                if (!player.fewFrames) holdAudio(player);
+                return;
+            }
+            long still = now - player.videoMoveAt;
+            int moved = videoPos - player.videoMovePos;
+            player.videoMoveAt = now;
+            player.videoMovePos = videoPos;
+            if (player.audioHeld) {
+                if (before < 0) return; // nothing to compare with yet
+                if (!player.buffering && SoundSync.fewFrames(moved, still)) player.fewFrames = true;
+                player.buffering = false; // it moves, whatever the player reported
+                releaseAudio(player);
+                return;
+            }
             if (player.audioSeeking && now - player.audioSeekAt < SoundSync.SEEK_PENDING_MAX_MS) return;
             int audioPos = player.audio.getCurrentPosition();
             if (!player.audioSettled) {
-                boolean moved = player.audio.isPlaying() && audioPos - player.audioRef >= SoundSync.SETTLED_ADVANCE_MS;
-                if (!moved && now - player.audioSeekAt < SoundSync.SETTLE_MAX_MS) return;
-                if (moved) {
-                    player.frozenTried = false; // playing again after a seek
+                boolean started = player.audio.isPlaying() && audioPos - player.audioRef >= SoundSync.SETTLED_ADVANCE_MS;
+                if (!started && now - player.audioSeekAt < SoundSync.SETTLE_MAX_MS) return;
+                if (started) player.frozenTried = false; // playing again after a seek
+                if (started && player.audioTimed) {
                     // How long a sound seek takes to come back: later seeks aim that far ahead of
                     // the video, so the sound arrives in step instead of that far behind (which,
                     // on a slow device, would be over the limit again, and again).
@@ -1280,11 +1349,11 @@ public final class InlineVideos {
             }
             player.audioMoveAt = now;
             // A position that doesn't advance like the clock (coarse steps, jumps) can't be
-            // trusted reading by reading: widen the limit and don't nudge.
-            if (player.lastAudioPos >= 0
-                    && Math.abs((audioPos - player.lastAudioPos) - (now - player.lastAudioAt)) > SoundSync.COARSE_MS) {
-                if (!player.audioCoarse) Log.i(TAG, "sound position is coarse; sync widened");
-                player.audioCoarse = true;
+            // trusted reading by reading: widen the limit and don't nudge until it runs evenly again.
+            if (player.lastAudioPos >= 0) {
+                int left = SoundSync.coarseLeft(player.coarseLeft, audioPos - player.lastAudioPos, now - player.lastAudioAt);
+                if (left > 0 && player.coarseLeft == 0) Log.i(TAG, "sound position is coarse; sync widened");
+                player.coarseLeft = left;
             }
             player.lastAudioPos = audioPos;
             player.lastAudioAt = now;
@@ -1303,10 +1372,10 @@ public final class InlineVideos {
                 Log.i(TAG, "sound speed nudge has no effect; off for this video");
             }
             boolean canNudge = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !nudgeFailed
-                    && !player.nudgeOff && !player.audioCoarse && player.audio.isPlaying();
+                    && !player.nudgeOff && player.coarseLeft == 0 && player.audio.isPlaying();
             switch (SoundSync.decide(drift, player.audioNudge, canNudge,
                     now - player.audioSeekAt < SoundSync.COOLDOWN_MS + 2L * player.audioLatency,
-                    player.audioCoarse ? SoundSync.RESEEK_DRIFT_COARSE_MS : SoundSync.RESEEK_DRIFT_MS)) {
+                    player.coarseLeft > 0 ? SoundSync.RESEEK_DRIFT_COARSE_MS : SoundSync.RESEEK_DRIFT_MS)) {
                 case SoundSync.RESEEK:
                     Log.i(TAG, "sound re-seek: sound " + audioPos + " ms, video " + videoPos + " ms, drift "
                             + drift + " ms (median of " + player.driftCount + ")");

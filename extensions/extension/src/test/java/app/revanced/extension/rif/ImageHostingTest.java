@@ -133,6 +133,34 @@ public class ImageHostingTest {
         }
     }
 
+    // I-85: a body image failed, so the post never went out: the next Send uses the same upload.
+    @Test
+    public void aSendThatNeverWentOutKeepsItsUpload() {
+        ImageHosting.forgetAssets();
+        String video = "https://reddit-uploaded-video.s3-accelerate.amazonaws.com/unsent1";
+        String poster = "https://reddit-uploaded-media.s3-accelerate.amazonaws.com/pst9";
+        ImageHosting.rememberAsset("unsent1", video, "video/mp4", poster);
+        Object task = new Object();
+        ImageHosting.fixParams(form(video), task);
+        ImageHosting.notSent(task);
+        Object next = new Object();
+        c<String, String>[] out = ImageHosting.fixParams(form(video), next);
+        assertEquals(video, value(out, "url"));
+        assertEquals("video", value(out, "kind"));
+        // rif asked again: the first parameters went out, so the upload may be used.
+        ImageHosting.fixParams(form(video), next);
+        ImageHosting.notSent(next);
+        try {
+            ImageHosting.fixParams(form(video), new Object());
+            org.junit.Assert.fail("an upload that may be in a post already");
+        } catch (ImageHosting.SubmitRefused expected) {
+            // fine
+        }
+        ImageHosting.notSent(new Object()); // a post without an upload of ours
+        ImageHosting.notSent(null);
+        ImageHosting.forgetAssets();
+    }
+
     @Test
     public void retriesDroppedConnectionsAndSomeHttpErrorsOnly() {
         assertTrue(ImageHosting.isRetryableHttp(500, ""));

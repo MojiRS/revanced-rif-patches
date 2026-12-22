@@ -736,9 +736,11 @@ public final class SelfPostMedia {
                 Log.w(TAG, "send cancelled by rif: the post is not sent");
                 FLATTEN.remove(task);
             }
+            ImageHosting.notSent(task); // the post's own media stays usable for the next Send
             throw e;
         } catch (Throwable t) {
             Log.w(TAG, "post params failed", t);
+            ImageHosting.notSent(task);
             throw CommentMedia.fail("Couldn't send the images. Try again.");
         } finally {
             if (working) CommentMedia.hideProgress();

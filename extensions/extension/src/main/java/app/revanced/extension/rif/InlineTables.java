@@ -274,7 +274,7 @@ public final class InlineTables {
     }
 
     /**
-     * Gives [text]'s tables [avail] px to lay out in; true if any changed size (their range is
+     * Gives [text]'s tables [avail] px, less their indent, to lay out in; true if any changed size (their range is
      * re-set, so the TextView re-flows it).
      */
     static boolean fit(TextView tv, Spannable text, int avail) {
@@ -287,7 +287,7 @@ public final class InlineTables {
             marked = true;
         }
         for (TableSpan span : text.getSpans(0, text.length(), TableSpan.class)) {
-            if (!span.setAvailable(avail) && !marked) continue;
+            if (!span.setAvailable(InlineImages.indentedWidth(text, span, avail)) && !marked) continue;
             changed = true;
             text.setSpan(span, text.getSpanStart(span), text.getSpanEnd(span), text.getSpanFlags(span));
         }
