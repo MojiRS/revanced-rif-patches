@@ -869,6 +869,7 @@ public final class InlineVideos {
                     overlayChanged(player);
                 } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
                     player.buffering = true;
+                    player.lastSyncVideoPos = -1; // movement up to now doesn't count as going on
                     holdAudio(player);
                 } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
                     player.buffering = false;
