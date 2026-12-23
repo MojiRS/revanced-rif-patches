@@ -548,7 +548,7 @@ public final class InlineVideos {
             box = new FrameLayout(ctx) {
                 @Override
                 public boolean dispatchTouchEvent(MotionEvent ev) {
-                    // The hide button's corner over the video (I-73) comes first, even while the
+                    // The hide button over the video (I-73) comes first, even while the
                     // controls (which take every tap) show.
                     TextView owner = textView.get();
                     if (owner != null && MediaToggle.hostTouch(this, ev, owner)) return true;
@@ -782,6 +782,30 @@ public final class InlineVideos {
         for (List<Overlay> overlays : OVERLAYS.values()) {
             for (Overlay o : overlays) if (o.span == span) position(o);
         }
+    }
+
+    /** The top of the control bar over [span] in [tv], from the video's top; MAX_VALUE while it's hidden. */
+    static int controlsTop(TextView tv, VideoSpan span) {
+        List<Overlay> overlays = OVERLAYS.get(tv);
+        if (overlays != null) {
+            for (Overlay o : overlays) if (o.span == span && o.controls.shown) return o.controls.bar.getTop();
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    /** Whether screen [rawX], [rawY] is on a control bar showing over a video in [tv]. */
+    static boolean onControls(TextView tv, float rawX, float rawY) {
+        List<Overlay> overlays = OVERLAYS.get(tv);
+        if (overlays == null) return false;
+        int[] loc = new int[2];
+        for (Overlay o : overlays) {
+            if (!o.controls.shown) continue;
+            View bar = o.controls.bar;
+            bar.getLocationOnScreen(loc);
+            if (rawX >= loc[0] && rawX < loc[0] + bar.getWidth()
+                    && rawY >= loc[1] && rawY < loc[1] + bar.getHeight()) return true;
+        }
+        return false;
     }
 
     /** Moves/sizes the overlay onto the span's last drawn box in its TextView. */
@@ -1732,6 +1756,7 @@ public final class InlineVideos {
     private static final class Controls extends FrameLayout {
         private final Overlay overlay;
         boolean shown;
+        final LinearLayout bar;
         private final ImageButton playPause;
         private final ImageButton sound;
         private final ImageButton repeat;
@@ -1782,7 +1807,10 @@ public final class InlineVideos {
             soundOnIcon = rifResource(ctx, "ic_volume_up_white_32dp", "drawable");
             soundOffIcon = rifResource(ctx, "ic_volume_off_white_32dp", "drawable");
 
-            LinearLayout bar = new LinearLayout(ctx);
+            bar = new LinearLayout(ctx);
+            bar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (t != ot) MediaToggle.controlsChanged(overlay.textView.get());
+            });
             bar.setOrientation(LinearLayout.VERTICAL);
             bar.setBackgroundColor(rifColor(ctx, "exoplayer_playback_controls_background", 0xCC000000));
             bar.setPadding(0, Math.round(dp(8)), 0, Math.round(dp(4)));
@@ -1929,6 +1957,7 @@ public final class InlineVideos {
             post(tick);
             updateContainer();
             overlay.progress.update(); // hides: the controls have their own seek bar
+            MediaToggle.controlsChanged(overlay.textView.get());
         }
 
         void hide() {
@@ -1938,6 +1967,7 @@ public final class InlineVideos {
             setVisibility(GONE);
             updateContainer();
             overlay.progress.update();
+            MediaToggle.controlsChanged(overlay.textView.get());
         }
 
         void interacted() {

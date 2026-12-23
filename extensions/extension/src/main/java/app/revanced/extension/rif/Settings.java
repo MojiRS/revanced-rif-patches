@@ -31,7 +31,7 @@ public final class Settings {
     public static final String KEY_INLINE_VIDEOS_PROGRESS_BAR = "INLINE_VIDEOS_PROGRESS_BAR";
     public static final String KEY_INLINE_MEDIA_TAP_EXPAND = "INLINE_MEDIA_TAP_EXPAND";
     public static final String KEY_INLINE_MEDIA_BUTTONS = "INLINE_MEDIA_BUTTONS";
-    public static final String KEY_INLINE_MEDIA_HIDE_BUTTON_NO_SMALL = "INLINE_MEDIA_HIDE_BUTTON_NO_SMALL";
+    public static final String KEY_INLINE_MEDIA_BUTTONS_NO_SMALL = "INLINE_MEDIA_BUTTONS_NO_SMALL";
     public static final String KEY_INLINE_TABLES = "INLINE_TABLES";
     public static final String KEY_INLINE_TABLES_SCROLL = "INLINE_TABLES_SCROLL";
     public static final String KEY_YOUTUBE_CAPTIONS_LANDSCAPE = "YOUTUBE_CAPTIONS_LANDSCAPE";
@@ -221,9 +221,9 @@ public final class Settings {
         return "selected".equals(stored) ? BUTTONS_SELECTED : BUTTONS_TAP;
     }
 
-    /** "No hide button for small media" ("Selected comment" only): none under ~64 dp wide or high. On by default. */
-    public static boolean hideButtonNoSmall() {
-        return get(KEY_INLINE_MEDIA_HIDE_BUTTON_NO_SMALL, true);
+    /** "No buttons on small media": none under ~64 dp wide or high. On by default. */
+    public static boolean noButtonsOnSmallMedia() {
+        return get(KEY_INLINE_MEDIA_BUTTONS_NO_SMALL, true);
     }
 
     /** Markdown tables drawn inline (on by default; independent of "Inline images"). */
