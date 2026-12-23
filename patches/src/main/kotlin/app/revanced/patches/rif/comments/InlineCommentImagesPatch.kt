@@ -89,7 +89,7 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                     default = false,
                 ),
             )
-            // Enabled while media can show, the small-media box only with "Selected comment"
+            // Enabled while media can show, the small-media box unless the buttons are off
             // (RevancedSettingsFragment).
             category.appendChild(
                 doc.listPreference(
@@ -102,8 +102,8 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
             )
             category.appendChild(
                 doc.checkBoxPreference(
-                    "INLINE_MEDIA_HIDE_BUTTON_NO_SMALL",
-                    "No hide button for small media",
+                    "INLINE_MEDIA_BUTTONS_NO_SMALL",
+                    "No buttons on small media",
                     summary = "Such as emoji.",
                 ),
             )

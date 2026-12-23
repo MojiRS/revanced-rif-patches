@@ -10,7 +10,6 @@ import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
-import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Rect;
@@ -47,7 +46,7 @@ import java.util.WeakHashMap;
  *   button. <i>Tap media</i>: a tap on an image shows four inside its corners (hide; open, share and
  *   copy, which do what GO, SHARE and COPY do in rif's link popup) instead of opening that popup,
  *   until it or other media is tapped or it scrolls off screen. <i>Selected comment</i>: media in the
- *   selected comment has a hide button centred on its top-right corner.</li>
+ *   selected comment has a hide button at the same place as in tap mode.</li>
  *   <li><b>Hide</b> takes the media out of the body (rif's cached text, and every TextView showing it)
  *   and puts an {@link ExpandClickSpan} on its link; tapping the link puts the same spans back (no
  *   reload).</li>
@@ -56,12 +55,12 @@ import java.util.WeakHashMap;
  *   a tap loads it inline ({@link InlineImages#expand}).</li>
  * </ul>
  *
- * The buttons can't be drawn in the text: TextView clips its drawing to the text area (the corner
- * button sticks out past it), and drawing them there would re-flow it. So each is a drawable in the
- * ViewOverlay of the nearest ancestor that holds it whole (the comment's column, or the post body's
- * padded frame), placed from where the span was last drawn. Taps are caught wherever they land:
- * in the TextView (InlineImages' touch listener), over a video (the overlay box), or beside the
- * TextView (a TouchDelegate on the ancestors up to that one, which only get touches no child took).
+ * The buttons can't be drawn in the text: its cached drawing would have to be re-recorded each time. So
+ * each is a drawable in the ViewOverlay of the nearest ancestor that holds it whole (the comment's
+ * column, or the post body's padded frame), placed from where the span was last drawn. Taps are caught
+ * wherever they land: in the TextView (InlineImages' touch listener), over a video (the overlay box),
+ * or beside the TextView (a TouchDelegate on the ancestors up to that one, which only get touches no
+ * child took).
  */
 final class MediaToggle {
 
@@ -71,9 +70,9 @@ final class MediaToggle {
 
     // Visible box (rif's: an 18 dp ImageView), touch area, and the "small media" limit, in dp.
     private static final int BUTTON_DP = 18;
-    private static final int TOUCH_DP = 32;
+    private static final int TOUCH_DP = 40;
     private static final int SMALL_DP = 64;
-    // Tap mode: from a button to the media's edge, and at least that between two buttons.
+    // From a button to the media's edge, and at least that between two buttons.
     private static final int INSET_DP = 6;
     // How many ancestors up the button's host may be.
     private static final int MAX_HOST_DEPTH = 4;
@@ -86,10 +85,16 @@ final class MediaToggle {
                 && !InlineImages.isHeightLimited(tv);
     }
 
+    /** "No buttons on small media" is on and [span], as drawn, is small. */
+    private static boolean tooSmall(InlineImages.FitImageSpan span) {
+        int min = dp(SMALL_DP);
+        return (span.width() < min || span.height() < min) && Settings.noButtonsOnSmallMedia();
+    }
+
     /** "Tap media": whether a tap on [span] shows its buttons: an image or album they fit in. */
     static boolean showsOnTap(TextView tv, InlineImages.FitImageSpan span) {
         return Settings.inlineMediaButtons() == Settings.BUTTONS_TAP && eligible(tv, span)
-                && !(span instanceof InlineVideos.VideoSpan)
+                && !(span instanceof InlineVideos.VideoSpan) && !tooSmall(span)
                 && fits(span.width(), span.height(), dp(BUTTON_DP), dp(INSET_DP));
     }
 
@@ -99,16 +104,25 @@ final class MediaToggle {
     }
 
     /**
-     * "Selected comment": whether [span] gets a hide button while its comment is selected (and, all
-     * the time, the gap above it that the button needs). Never in a post body: rif can collapse it.
+     * "Selected comment": whether [span] gets a hide button while its comment is selected: any media
+     * that holds it whole. Never in a post body: rif can collapse it.
      */
-    private static boolean getsCornerButton(TextView tv, InlineImages.FitImageSpan span) {
-        if (!eligible(tv, span)) return false;
-        if (Settings.hideButtonNoSmall()) {
-            int min = dp(SMALL_DP);
-            if (span.width() < min || span.height() < min) return false;
-        }
-        return commentNav(tv) != null;
+    private static boolean showsWhenSelected(TextView tv, InlineImages.FitImageSpan span) {
+        int box = dp(BUTTON_DP);
+        return eligible(tv, span) && !tooSmall(span) && span.width() >= box && span.height() >= box;
+    }
+
+    /**
+     * How far the hide button's centre is from the top and right edges of media [size] wide or high:
+     * [gap] and half a [box], or the middle of media too small for a gap on both sides.
+     */
+    static int hideInset(int size, int box, int gap) {
+        return Math.min(gap + box / 2, size / 2);
+    }
+
+    /** Where an album's counter ends (its right edge): [gap] from the edge, or from the hide button at [hideLeft]. */
+    static float counterRight(float boxW, float hideLeft, float gap) {
+        return Math.min(boxW, hideLeft) - gap;
     }
 
     // ---- the selected comment ---------------------------------------------------------------
@@ -159,63 +173,6 @@ final class MediaToggle {
         });
     }
 
-    /**
-     * "Selected comment": gives [tv]'s media the gap above it that a corner button needs to clear the
-     * line above, whether or not the comment is selected, so selecting it moves nothing. None in the
-     * other modes. Re-flows the text if any changed, and is true then (the spans are drawn again, and
-     * the buttons follow).
-     */
-    private static boolean fitGaps(TextView tv, Spannable sp, boolean selectedMode) {
-        // A feed preview never changes it: a span there may be the comments page's too.
-        if (InlineImages.isHeightLimited(tv)) return false;
-        boolean changed = false;
-        for (InlineImages.FitImageSpan span : sp.getSpans(0, sp.length(), InlineImages.FitImageSpan.class)) {
-            int want = selectedMode && getsCornerButton(tv, span) ? cornerGap(tv, sp, sp.getSpanEnd(span)) : 0;
-            if (span.gapTop == want) continue;
-            span.gapTop = want;
-            changed = true;
-            // A span change makes the TextView re-flow that range.
-            sp.setSpan(span, sp.getSpanStart(span), sp.getSpanEnd(span), sp.getSpanFlags(span));
-        }
-        if (changed) {
-            tv.requestLayout();
-            // Re-records every block of selectable text (see InlineImages.fill).
-            tv.setShadowLayer(tv.getShadowRadius(), tv.getShadowDx(), tv.getShadowDy(), tv.getShadowColor());
-            tv.invalidate();
-        }
-        return changed;
-    }
-
-    /** The gap for media ending at [end] in [tv]'s [text]: 1 px from the button to descenders above it. */
-    private static int cornerGap(TextView tv, CharSequence text, int end) {
-        TextPaint paint = tv.getPaint();
-        Rect ink = new Rect();
-        paint.getTextBounds("jpgqy", 0, 5, ink);
-        Paint.FontMetricsInt fm = paint.getFontMetricsInt();
-        return cornerGap(dp(BUTTON_DP) / 2, ink.bottom, InlineImages.FitImageSpan.padAbove(paint),
-                lineDescent(text, end, fm.descent, tv.getIncludeFontPadding() ? fm.bottom : fm.descent));
-    }
-
-    /**
-     * How far the line of media ending at [end] reaches below its baseline: by the [descent] of the line
-     * break or spaces after it, or by [bottom] on the last line (rif ends every body with a space); not
-     * at all if nothing follows. (Text after media is always on a new line, InlineImages.breakAfter.)
-     */
-    static int lineDescent(CharSequence text, int end, int descent, int bottom) {
-        if (end >= text.length()) return 0;
-        for (int i = end; i < text.length(); i++) if (text.charAt(i) == '\n') return descent;
-        return bottom;
-    }
-
-    /**
-     * An image is drawn so that [pad] + gap + [lineDescent] (its own line's) lie between the baseline
-     * of the line above and its top edge, where the button is centred: half of it ([half]), the
-     * descenders ([ink]) and 1 px must fit there.
-     */
-    static int cornerGap(int half, int ink, int pad, int lineDescent) {
-        return Math.max(0, half + ink + 1 - pad - lineDescent);
-    }
-
     // ---- the buttons of one TextView -------------------------------------------------------
 
     private static final int HIDE = 0, OPEN = 1, SHARE = 2, COPY = 3;
@@ -250,6 +207,70 @@ final class MediaToggle {
 
     /** Main thread: puts [tv]'s buttons where its media is now (none if none qualifies). */
     static void update(TextView tv) {
+        place(tv);
+        try {
+            moveCounters(tv);
+        } catch (Throwable t) {
+            Log.w(TAG, "album counter update failed", t);
+        }
+    }
+
+    /**
+     * Tells the albums in [tv] where their hide button is, for their counter to make room, and draws
+     * them again if that changed. Several TextViews can show one album: while rif animates a comment's
+     * row into its new state (selected or not), the old row stays on screen with the old buttons, and a
+     * feed preview shares it with the comments page. The one bound last decides, while it's attached.
+     */
+    private static void moveCounters(TextView tv) {
+        CharSequence text = tv.getText();
+        if (!(text instanceof Spanned)) return;
+        for (InlineImages.AlbumImageSpan album
+                : ((Spanned) text).getSpans(0, text.length(), InlineImages.AlbumImageSpan.class)) {
+            List<TextView> showing = showing(album, tv);
+            TextView decides = album.boundTo == null ? null : album.boundTo.get();
+            if (decides == null || !decides.isAttachedToWindow() || !showing.contains(decides)) {
+                decides = null;
+                for (TextView v : showing) if (v.isAttachedToWindow()) decides = v;
+            }
+            float hideLeft = decides == null ? Float.MAX_VALUE : hideLeft(decides, album);
+            if (album.hideLeft == hideLeft) continue;
+            album.hideLeft = hideLeft;
+            for (TextView v : showing) {
+                // Re-records every block of selectable text (see InlineImages.fill).
+                v.setShadowLayer(v.getShadowRadius(), v.getShadowDx(), v.getShadowDy(), v.getShadowColor());
+                v.invalidate();
+            }
+        }
+    }
+
+    /** The left edge of [span]'s hide button in [tv], from the media's left edge; MAX_VALUE without one. */
+    private static float hideLeft(TextView tv, InlineImages.FitImageSpan span) {
+        Buttons buttons = BUTTONS.get(tv);
+        if (buttons != null) {
+            for (Button b : buttons.list) {
+                if (b.span != span || b.action != HIDE) continue;
+                return span.width() - hideInset(span.width(), dp(BUTTON_DP), dp(INSET_DP)) - dp(BUTTON_DP) / 2;
+            }
+        }
+        return Float.MAX_VALUE;
+    }
+
+    // A row that goes (the old one, once rif's animation ends; one scrolled away) takes its buttons
+    // along. The list may bring it back without binding it again. Posted: these run while the list
+    // changes its rows.
+    private static final View.OnAttachStateChangeListener ATTACHED = new View.OnAttachStateChangeListener() {
+        @Override
+        public void onViewAttachedToWindow(View v) {
+            InlineImages.MAIN.post(() -> update((TextView) v));
+        }
+
+        @Override
+        public void onViewDetachedFromWindow(View v) {
+            InlineImages.MAIN.post(() -> update((TextView) v));
+        }
+    };
+
+    private static void place(TextView tv) {
         try {
             Buttons old = BUTTONS.remove(tv);
             if (old != null) clear(old);
@@ -257,7 +278,6 @@ final class MediaToggle {
             if (!(text instanceof Spanned) || !tv.isAttachedToWindow()) return;
             Spanned sp = (Spanned) text;
             int mode = Settings.inlineMediaButtons();
-            if (sp instanceof Spannable && fitGaps(tv, (Spannable) sp, mode == Settings.BUTTONS_SELECTED)) return;
             if (mode == Settings.BUTTONS_OFF) return;
             Buttons buttons = new Buttons();
             float ox = tv.getTotalPaddingLeft() - tv.getScrollX();
@@ -269,8 +289,12 @@ final class MediaToggle {
                 watch(tv);
             } else if (inSelectedComment(tv)) {
                 for (InlineImages.FitImageSpan span : sp.getSpans(0, sp.length(), InlineImages.FitImageSpan.class)) {
-                    if (!span.drawn || !getsCornerButton(tv, span)) continue;
-                    buttons.list.add(new Button(span, HIDE, ox + span.drawnX + span.width(), oy + span.drawnY));
+                    if (!span.drawn || !showsWhenSelected(tv, span)) continue;
+                    Button hide = hideButton(span, ox + span.drawnX, oy + span.drawnY);
+                    // On a low video the control bar reaches the button: it waits until the bar goes.
+                    if (span instanceof InlineVideos.VideoSpan && InlineVideos.controlsTop(tv, (InlineVideos.VideoSpan) span)
+                            < hide.cy - oy - span.drawnY + dp(BUTTON_DP) / 2) continue;
+                    buttons.list.add(hide);
                 }
             }
             if (buttons.list.isEmpty()) return;
@@ -323,10 +347,24 @@ final class MediaToggle {
                 if (v != tv && v instanceof ViewGroup) delegate((ViewGroup) v, tv);
             }
             delegate(host, tv);
+            tv.removeOnAttachStateChangeListener(ATTACHED);
+            tv.addOnAttachStateChangeListener(ATTACHED);
             BUTTONS.put(tv, buttons);
         } catch (Throwable t) {
             Log.w(TAG, "media button update failed", t);
         }
+    }
+
+    /** The hide button of media whose top-left corner is at [left], [top] (in the TextView). */
+    private static Button hideButton(InlineImages.FitImageSpan span, float left, float top) {
+        int box = dp(BUTTON_DP), gap = dp(INSET_DP);
+        return new Button(span, HIDE, left + span.width() - hideInset(span.width(), box, gap),
+                top + hideInset(span.height(), box, gap));
+    }
+
+    /** A video in [tv] showed or hid its controls, or they were laid out. */
+    static void controlsChanged(TextView tv) {
+        if (tv != null) updateLater(tv);
     }
 
     /** The four buttons of media whose top-left corner is at [left], [top] (in the TextView). */
@@ -334,7 +372,7 @@ final class MediaToggle {
         int half = dp(BUTTON_DP) / 2, gap = dp(INSET_DP);
         int in = gap + half; // from an edge to a button's centre
         float right = left + span.width(), bottom = top + span.height();
-        list.add(new Button(span, HIDE, right - in, top + in));
+        list.add(hideButton(span, left, top));
         list.add(new Button(span, OPEN, right - in, bottom - in));
         list.add(new Button(span, SHARE, left + in, bottom - in));
         list.add(new Button(span, COPY, left + in + 2 * half + gap, bottom - in));
@@ -397,22 +435,6 @@ final class MediaToggle {
         return shownSpan.get();
     }
 
-    /** The width the hide button takes from [span]'s top-right corner while a tap shows its buttons. */
-    static int hideButtonRoom(InlineImages.FitImageSpan span) {
-        return shown() == span && Settings.inlineMediaButtons() == Settings.BUTTONS_TAP
-                ? dp(BUTTON_DP) + dp(INSET_DP) : 0;
-    }
-
-    /** Draws [span] again where it shows: an album's counter makes room for the hide button. */
-    private static void redrawAlbum(InlineImages.FitImageSpan span, TextView first) {
-        if (!(span instanceof InlineImages.AlbumImageSpan)) return;
-        for (TextView tv : showing(span, first)) {
-            // Re-records every block of selectable text (see InlineImages.fill).
-            tv.setShadowLayer(tv.getShadowRadius(), tv.getShadowDx(), tv.getShadowDy(), tv.getShadowColor());
-            tv.invalidate();
-        }
-    }
-
     /**
      * A tap on [image]: true if it was for the buttons (shown, or gone again on a second tap).
      * Otherwise the tap is the caller's; other media's buttons go either way.
@@ -424,7 +446,6 @@ final class MediaToggle {
             if (!again) {
                 shownSpan = new WeakReference<>((InlineImages.FitImageSpan) image);
                 for (TextView v : showing(image, tv)) update(v);
-                redrawAlbum((InlineImages.FitImageSpan) image, tv);
             }
             return true;
         }
@@ -444,7 +465,6 @@ final class MediaToggle {
         unwatch();
         if (span == null) return;
         for (TextView tv : showing(span, shownView.get())) update(tv);
-        redrawAlbum(span, shownView.get());
     }
 
     private static void watch(TextView tv) {
@@ -502,7 +522,8 @@ final class MediaToggle {
     /** The button whose touch area holds the touch at screen [rawX], [rawY], or null. */
     private static Button hit(TextView tv, float rawX, float rawY) {
         Buttons buttons = BUTTONS.get(tv);
-        if (buttons == null) return null;
+        // A video's control bar keeps its taps where a touch area reaches it.
+        if (buttons == null || InlineVideos.onControls(tv, rawX, rawY)) return null;
         int[] loc = new int[2];
         tv.getLocationOnScreen(loc);
         float x = rawX - loc[0], y = rawY - loc[1];
@@ -515,6 +536,11 @@ final class MediaToggle {
             best = b;
             bestDistance = distance;
         }
+        // On a short album a touch area reaches an arrow: that keeps its taps, except on the button itself.
+        if (best != null && bestDistance > dp(BUTTON_DP) / 2f && best.span instanceof InlineImages.AlbumImageSpan
+                && ((InlineImages.AlbumImageSpan) best.span).onArrow(
+                        x - tv.getTotalPaddingLeft() + tv.getScrollX() - best.span.drawnX,
+                        y - tv.getTotalPaddingTop() + tv.getScrollY() - best.span.drawnY)) return null;
         return best;
     }
 

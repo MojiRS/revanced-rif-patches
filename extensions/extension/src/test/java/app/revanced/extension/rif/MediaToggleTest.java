@@ -18,20 +18,17 @@ public class MediaToggleTest {
     }
 
     @Test
-    public void cornerGapLeavesOnePixelToTheLineAbove() {
-        // Half a button (23) + descenders (8) + 1, less the 13 every image already has above it.
-        assertEquals(19, MediaToggle.cornerGap(23, 8, 13, 0));
-        // What follows the image (a space here) makes its line deeper, and the image sits lower.
-        assertEquals(9, MediaToggle.cornerGap(23, 8, 13, 10));
-        // Large text: the space is already there.
-        assertEquals(0, MediaToggle.cornerGap(23, 12, 40, 0));
+    public void hideButtonIsInsideTheCornerOrCentred() {
+        assertEquals(15, MediaToggle.hideInset(200, 18, 6));
+        assertEquals(15, MediaToggle.hideInset(30, 18, 6));
+        // No room for a gap on both sides: the middle.
+        assertEquals(12, MediaToggle.hideInset(24, 18, 6));
+        assertEquals(9, MediaToggle.hideInset(18, 18, 6));
     }
 
     @Test
-    public void whatFollowsMediaDeepensItsLine() {
-        assertEquals(8, MediaToggle.lineDescent("a\nI\nb ", 3, 8, 10));
-        assertEquals(0, MediaToggle.lineDescent("a\nI", 3, 8, 10));
-        assertEquals(8, MediaToggle.lineDescent("a\nI \nb ", 3, 8, 10));
-        assertEquals(10, MediaToggle.lineDescent("a\nI ", 3, 8, 10));
+    public void albumCounterStaysClearOfTheHideButton() {
+        assertEquals(194f, MediaToggle.counterRight(200, Float.MAX_VALUE, 6), 0);
+        assertEquals(170f, MediaToggle.counterRight(200, 176, 6), 0);
     }
 }

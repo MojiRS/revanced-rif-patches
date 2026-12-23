@@ -1051,6 +1051,7 @@ public final class InlineImages {
                 }
                 for (ImageSpan span : sp.getSpans(0, sp.length(), ImageSpan.class)) {
                     Drawable d = span.getDrawable();
+                    if (span instanceof AlbumImageSpan) ((AlbumImageSpan) span).boundTo = new WeakReference<>(tv);
                     if (!(d instanceof Animatable)) continue;
                     Animatable anim = (Animatable) d;
                     current.add(anim);
@@ -1435,9 +1436,6 @@ public final class InlineImages {
         float drawnX;
         int drawnY;
         private int drawnW, drawnH;
-        // Extra space above it, so a hide button centred on its corner ("Selected comment") clears the
-        // line above; set by MediaToggle.
-        int gapTop;
 
         FitImageSpan(Drawable d) {
             super(d, ImageSpan.ALIGN_BASELINE);
@@ -1484,18 +1482,13 @@ public final class InlineImages {
         public int getSize(Paint paint, CharSequence text, int start, int end,
                            Paint.FontMetricsInt fm) {
             if (fm != null) {
-                fm.ascent = -height() - padAbove(paint) - gapTop;
+                Paint.FontMetricsInt pfm = paint.getFontMetricsInt();
+                fm.ascent = -height() - Math.round((pfm.descent - pfm.ascent) / 3f);
                 fm.top = fm.ascent;
                 fm.descent = 0;
                 fm.bottom = 0;
             }
             return width();
-        }
-
-        /** The space every image reserves above itself, for text in [paint]. */
-        static int padAbove(Paint paint) {
-            Paint.FontMetricsInt pfm = paint.getFontMetricsInt();
-            return Math.round((pfm.descent - pfm.ascent) / 3f);
         }
 
         /** Size for at most [maxW] wide, keeping the aspect ratio. */
@@ -1534,6 +1527,10 @@ public final class InlineImages {
         int currentH;
         int index;
         boolean loading;
+        // Set by attach() and MediaToggle: the TextView it was bound to last, and the left edge of its
+        // hide button there (in the box; MAX_VALUE without one), which the badge keeps clear of.
+        WeakReference<TextView> boundTo;
+        float hideLeft = Float.MAX_VALUE;
 
         AlbumImageSpan(Drawable first, List<String> urls, URLSpan link) {
             super(first);
@@ -1596,22 +1593,38 @@ public final class InlineImages {
             float textW = BADGE_TEXT.measureText(label);
             float padX = 6 * density;
             float badgeH = 20 * density;
-            // Left of the hide button while a tap shows the buttons (I-73).
-            float badgeRight = boxW - margin - MediaToggle.hideButtonRoom(this);
+            // Left of the hide button while that shows (I-73).
+            float badgeRight = MediaToggle.counterRight(boxW, hideLeft, margin);
             RectF badge = new RectF(badgeRight - textW - 2 * padX, margin, badgeRight, margin + badgeH);
-            canvas.drawRoundRect(badge, badgeH / 2, badgeH / 2, SCRIM);
-            Paint.FontMetrics tfm = BADGE_TEXT.getFontMetrics();
-            canvas.drawText(label, badge.left + padX,
-                    badge.centerY() - (tfm.ascent + tfm.descent) / 2, BADGE_TEXT);
+            // An album too narrow for both shows only the button.
+            if (hideLeft == Float.MAX_VALUE || badge.left >= 0) {
+                canvas.drawRoundRect(badge, badgeH / 2, badgeH / 2, SCRIM);
+                Paint.FontMetrics tfm = BADGE_TEXT.getFontMetrics();
+                canvas.drawText(label, badge.left + padX,
+                        badge.centerY() - (tfm.ascent + tfm.descent) / 2, BADGE_TEXT);
+            }
 
             // ◀ ▶ buttons, vertically centered on the left/right edges (skipped if tiny, or
             // if inline album navigation is turned off — the badge stays either way).
-            if (!Settings.inlineAlbumNavigation()) return;
-            float r = 16 * density;
-            if (boxW < 6 * r || boxH < 3 * r) return;
+            float r = ARROW_DP * density;
+            if (!hasArrows(r)) return;
             float cy = boxH / 2f;
             drawArrow(canvas, margin + r, cy, r, -1);
             drawArrow(canvas, boxW - margin - r, cy, r, +1);
+        }
+
+        private static final int ARROW_DP = 16; // radius
+
+        private boolean hasArrows(float r) {
+            return Settings.inlineAlbumNavigation() && boxW >= 6 * r && boxH >= 3 * r;
+        }
+
+        /** Whether [x], [y] (in the box) is on one of the arrows drawn. */
+        boolean onArrow(float x, float y) {
+            float density = Resources.getSystem().getDisplayMetrics().density;
+            float r = ARROW_DP * density, inset = 6 * density + r;
+            if (!hasArrows(r)) return false;
+            return Math.hypot(Math.min(Math.abs(x - inset), Math.abs(x - (boxW - inset))), y - boxH / 2f) <= r;
         }
 
         private static void drawArrow(Canvas canvas, float cx, float cy, float r, int dir) {
