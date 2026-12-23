@@ -1606,12 +1606,25 @@ public final class InlineImages {
 
             // ◀ ▶ buttons, vertically centered on the left/right edges (skipped if tiny, or
             // if inline album navigation is turned off — the badge stays either way).
-            if (!Settings.inlineAlbumNavigation()) return;
-            float r = 16 * density;
-            if (boxW < 6 * r || boxH < 3 * r) return;
+            float r = ARROW_DP * density;
+            if (!hasArrows(r)) return;
             float cy = boxH / 2f;
             drawArrow(canvas, margin + r, cy, r, -1);
             drawArrow(canvas, boxW - margin - r, cy, r, +1);
+        }
+
+        private static final int ARROW_DP = 16; // radius
+
+        private boolean hasArrows(float r) {
+            return Settings.inlineAlbumNavigation() && boxW >= 6 * r && boxH >= 3 * r;
+        }
+
+        /** Whether [x], [y] (in the box) is on one of the arrows drawn. */
+        boolean onArrow(float x, float y) {
+            float density = Resources.getSystem().getDisplayMetrics().density;
+            float r = ARROW_DP * density, inset = 6 * density + r;
+            if (!hasArrows(r)) return false;
+            return Math.hypot(Math.min(Math.abs(x - inset), Math.abs(x - (boxW - inset))), y - boxH / 2f) <= r;
         }
 
         private static void drawArrow(Canvas canvas, float cx, float cy, float r, int dir) {

@@ -536,6 +536,11 @@ final class MediaToggle {
             best = b;
             bestDistance = distance;
         }
+        // On a short album a touch area reaches an arrow: that keeps its taps, except on the button itself.
+        if (best != null && bestDistance > dp(BUTTON_DP) / 2f && best.span instanceof InlineImages.AlbumImageSpan
+                && ((InlineImages.AlbumImageSpan) best.span).onArrow(
+                        x - tv.getTotalPaddingLeft() + tv.getScrollX() - best.span.drawnX,
+                        y - tv.getTotalPaddingTop() + tv.getScrollY() - best.span.drawnY)) return null;
         return best;
     }
 
