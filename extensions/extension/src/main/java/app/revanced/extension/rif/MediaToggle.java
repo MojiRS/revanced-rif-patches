@@ -397,6 +397,22 @@ final class MediaToggle {
         return shownSpan.get();
     }
 
+    /** The width the hide button takes from [span]'s top-right corner while a tap shows its buttons. */
+    static int hideButtonRoom(InlineImages.FitImageSpan span) {
+        return shown() == span && Settings.inlineMediaButtons() == Settings.BUTTONS_TAP
+                ? dp(BUTTON_DP) + dp(INSET_DP) : 0;
+    }
+
+    /** Draws [span] again where it shows: an album's counter makes room for the hide button. */
+    private static void redrawAlbum(InlineImages.FitImageSpan span, TextView first) {
+        if (!(span instanceof InlineImages.AlbumImageSpan)) return;
+        for (TextView tv : showing(span, first)) {
+            // Re-records every block of selectable text (see InlineImages.fill).
+            tv.setShadowLayer(tv.getShadowRadius(), tv.getShadowDx(), tv.getShadowDy(), tv.getShadowColor());
+            tv.invalidate();
+        }
+    }
+
     /**
      * A tap on [image]: true if it was for the buttons (shown, or gone again on a second tap).
      * Otherwise the tap is the caller's; other media's buttons go either way.
@@ -408,6 +424,7 @@ final class MediaToggle {
             if (!again) {
                 shownSpan = new WeakReference<>((InlineImages.FitImageSpan) image);
                 for (TextView v : showing(image, tv)) update(v);
+                redrawAlbum((InlineImages.FitImageSpan) image, tv);
             }
             return true;
         }
@@ -427,6 +444,7 @@ final class MediaToggle {
         unwatch();
         if (span == null) return;
         for (TextView tv : showing(span, shownView.get())) update(tv);
+        redrawAlbum(span, shownView.get());
     }
 
     private static void watch(TextView tv) {

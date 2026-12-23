@@ -1522,7 +1522,7 @@ public final class InlineImages {
      * with ◀ ▶ buttons and an "n/x" badge. Extends ImageSpan so attach() animates GIFs.
      * index/current/loading are touched on the main thread only.
      */
-    private static final class AlbumImageSpan extends FitImageSpan {
+    static final class AlbumImageSpan extends FitImageSpan {
         final List<String> urls;
         final URLSpan link;
         // The box: natW x natH (the first image's decoded size), shrunk by fitWidth().
@@ -1596,7 +1596,9 @@ public final class InlineImages {
             float textW = BADGE_TEXT.measureText(label);
             float padX = 6 * density;
             float badgeH = 20 * density;
-            RectF badge = new RectF(boxW - margin - textW - 2 * padX, margin, boxW - margin, margin + badgeH);
+            // Left of the hide button while a tap shows the buttons (I-73).
+            float badgeRight = boxW - margin - MediaToggle.hideButtonRoom(this);
+            RectF badge = new RectF(badgeRight - textW - 2 * padX, margin, badgeRight, margin + badgeH);
             canvas.drawRoundRect(badge, badgeH / 2, badgeH / 2, SCRIM);
             Paint.FontMetrics tfm = BADGE_TEXT.getFontMetrics();
             canvas.drawText(label, badge.left + padX,
