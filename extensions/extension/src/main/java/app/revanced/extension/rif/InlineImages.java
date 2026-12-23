@@ -160,7 +160,7 @@ public final class InlineImages {
                 VIEW_LONG_PRESSED.remove(v);
                 LAST_TOUCH.put(v, new float[]{event.getX(), event.getY()});
                 cancelImageLongPress(v);
-                // A touch on a hide button (I-73) isn't a long press on the media under it.
+                // A touch on a button on it (I-73) isn't a long press on the media under it.
                 if (v instanceof TextView && !MediaToggle.textTouch((TextView) v, event)) {
                     ImageLongPress.start((TextView) v);
                 }
@@ -182,7 +182,7 @@ public final class InlineImages {
                     if (v instanceof TextView) MediaToggle.textCancel(v);
                     event.setAction(MotionEvent.ACTION_CANCEL);
                 } else if (v instanceof TextView && MediaToggle.textTouch((TextView) v, event)) {
-                    // A tap on a hide button hid the media: not also a tap on the text under it
+                    // A tap on a button (hide, share...) isn't also a tap on the text under it
                     // (an album's "next" zone, a link on the line above).
                     event.setAction(MotionEvent.ACTION_CANCEL);
                 } else if (v instanceof TextView && Polls.onTap((TextView) v, start, event)) {
@@ -492,7 +492,7 @@ public final class InlineImages {
     /** The spans that show a link's media. */
     static final class Built {
         final ImageSpan image;
-        final ImageClickSpan click; // or null: a bare link's single image sits on the link
+        final ImageClickSpan click;
         final boolean below; // on its own line below the link text
 
         Built(ImageSpan image, ImageClickSpan click, boolean below) {
@@ -514,7 +514,7 @@ public final class InlineImages {
             // span would open rif's player. Bare and hidden: it replaces the link text. [bare]
             // can come from an image placeholder (an imgur album that holds a video), so the
             // video setting is checked again here.
-            return new Built(span, new ImageClickSpan(span, link), !(bare && Settings.hideBareVideoLinks()));
+            return new Built(span, new ImageClickSpan(span, link, false), !(bare && Settings.hideBareVideoLinks()));
         }
         Drawable drawable = media.takeDecoded();
         if (drawable == null) drawable = toDrawable(media.data);
@@ -528,9 +528,9 @@ public final class InlineImages {
         FitImageSpan image = multiImage
                 ? new AlbumImageSpan(drawable, media.album.urls, link) : new FitImageSpan(drawable);
         image.forced = forced;
-        // Off the link span (or an album, for its arrows) the image needs its own tap handler.
-        ImageClickSpan click = multiImage || !bare ? new ImageClickSpan(image, link) : null;
-        return new Built(image, click, !bare);
+        // Its own tap handler, also on a bare link's image: over rif's link span, for the buttons a tap
+        // shows (MediaToggle).
+        return new Built(image, new ImageClickSpan(image, link, bare && !multiImage), !bare);
     }
 
     /**
@@ -675,7 +675,7 @@ public final class InlineImages {
         boolean bare = (isBareLinkText(linkText, url) || isHideableLinkText(linkText))
                 && (video ? Settings.hideBareVideoLinks() : Settings.hideBareImageLinks());
         PlaceholderSpan box = new PlaceholderSpan(0, 0);
-        if (!bare) box.click = new ImageClickSpan(box, link);
+        if (!bare) box.click = new ImageClickSpan(box, link, false);
         boolean placed = MediaToggle.editEverywhere(tv, body, expand, t -> {
             int s = t.getSpanStart(link), e = t.getSpanEnd(link);
             if (s < 0 || e <= s) return false;
@@ -1083,9 +1083,8 @@ public final class InlineImages {
         }
         // Video overlays: added for this text's videos, removed for ones that left.
         InlineVideos.attach(tv);
-        // Hide buttons (I-73) for the media now in the text; again once rif's bind is done (it
+        // Buttons (I-73) for the media now in the text; again once rif's bind is done (it
         // shows or hides the selected comment's nav row after setting the text).
-        MediaToggle.bound(tv);
         MediaToggle.update(tv);
         MediaToggle.updateLater(tv);
         // A poll block lost to a later setText (e.g. an image filling in) comes back.
@@ -1221,7 +1220,7 @@ public final class InlineImages {
                                             int start, int end) {
         // Top priority so rif's movement method (which takes the first ClickableSpan under
         // the tap) picks this over a link span covering the same text.
-        ImageClickSpan click = new ImageClickSpan(image, link);
+        ImageClickSpan click = new ImageClickSpan(image, link, false);
         body.setSpan(click, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE | Spanned.SPAN_PRIORITY);
         return click;
     }
@@ -1436,8 +1435,8 @@ public final class InlineImages {
         float drawnX;
         int drawnY;
         private int drawnW, drawnH;
-        // Extra space above it while it shows a hide button, so the corner-centred button clears the
-        // line above (and rif's collapse button on a post body's first line); set by MediaToggle.
+        // Extra space above it, so a hide button centred on its corner ("Selected comment") clears the
+        // line above; set by MediaToggle.
         int gapTop;
 
         FitImageSpan(Drawable d) {
@@ -1467,7 +1466,7 @@ public final class InlineImages {
 
         /**
          * Records where it was drawn ([x], top [y], in layout coordinates); true if that or its size
-         * changed, and then its hide button follows (posted: this runs mid-draw).
+         * changed, and then its buttons follow (posted: this runs mid-draw).
          */
         final boolean drawnAt(float x, int y) {
             int w = width(), h = height();
@@ -1485,14 +1484,18 @@ public final class InlineImages {
         public int getSize(Paint paint, CharSequence text, int start, int end,
                            Paint.FontMetricsInt fm) {
             if (fm != null) {
-                Paint.FontMetricsInt pfm = paint.getFontMetricsInt();
-                int pad = Math.round((pfm.descent - pfm.ascent) / 3f);
-                fm.ascent = -height() - pad - gapTop;
+                fm.ascent = -height() - padAbove(paint) - gapTop;
                 fm.top = fm.ascent;
                 fm.descent = 0;
                 fm.bottom = 0;
             }
             return width();
+        }
+
+        /** The space every image reserves above itself, for text in [paint]. */
+        static int padAbove(Paint paint) {
+            Paint.FontMetricsInt pfm = paint.getFontMetricsInt();
+            return Math.round((pfm.descent - pfm.ascent) / 3f);
         }
 
         /** Size for at most [maxW] wide, keeping the aspect ratio. */
@@ -1519,7 +1522,7 @@ public final class InlineImages {
      * with ◀ ▶ buttons and an "n/x" badge. Extends ImageSpan so attach() animates GIFs.
      * index/current/loading are touched on the main thread only.
      */
-    private static final class AlbumImageSpan extends FitImageSpan {
+    static final class AlbumImageSpan extends FitImageSpan {
         final List<String> urls;
         final URLSpan link;
         // The box: natW x natH (the first image's decoded size), shrunk by fitWidth().
@@ -1593,7 +1596,9 @@ public final class InlineImages {
             float textW = BADGE_TEXT.measureText(label);
             float padX = 6 * density;
             float badgeH = 20 * density;
-            RectF badge = new RectF(boxW - margin - textW - 2 * padX, margin, boxW - margin, margin + badgeH);
+            // Left of the hide button while a tap shows the buttons (I-73).
+            float badgeRight = boxW - margin - MediaToggle.hideButtonRoom(this);
+            RectF badge = new RectF(badgeRight - textW - 2 * padX, margin, badgeRight, margin + badgeH);
             canvas.drawRoundRect(badge, badgeH / 2, badgeH / 2, SCRIM);
             Paint.FontMetrics tfm = BADGE_TEXT.getFontMetrics();
             canvas.drawText(label, badge.left + padX,
@@ -1685,17 +1690,21 @@ public final class InlineImages {
     }
 
     /**
-     * Tap handler over an inline image. A plain image opens its link (rif's usual popup /
-     * viewer) wherever it's tapped. An album image: left third = previous image, right
-     * third = next, middle = open the album via its link.
+     * Tap handler over an inline image. A tap shows its buttons (MediaToggle, "Tap media") or opens
+     * its link (rif's usual popup / viewer). On an album image that's the middle: left third =
+     * previous image, right third = next.
      */
     static final class ImageClickSpan extends ClickableSpan {
         final ImageSpan image;
         private final URLSpan link;
+        // A single image in place of its link's text, above rif's own link span: without buttons to
+        // show, a tap does exactly what rif's link does.
+        private final boolean bare;
 
-        ImageClickSpan(ImageSpan image, URLSpan link) {
+        ImageClickSpan(ImageSpan image, URLSpan link, boolean bare) {
             this.image = image;
             this.link = link;
+            this.bare = bare;
         }
 
         @Override
@@ -1714,6 +1723,11 @@ public final class InlineImages {
             try {
                 if (!(widget instanceof TextView)) return;
                 TextView tv = (TextView) widget;
+                if (bare && image instanceof FitImageSpan && !MediaToggle.showsOnTap(tv, (FitImageSpan) image)) {
+                    MediaToggle.otherMediaTapped(image);
+                    link.onClick(tv);
+                    return;
+                }
                 // rif's body text is selectable, so its movement method highlighted this span's
                 // range on touch-down. rif's own links open a dialog that clears it; we don't,
                 // and a lingering selection makes the next tap only clear it. Clear it here.
@@ -1730,20 +1744,19 @@ public final class InlineImages {
                 // queued for this tap; drop it so a tap on the image only does the image action.
                 tv.cancelPendingInputEvents();
 
-                // Album tap zones only with inline album navigation on; otherwise an album
-                // behaves like any other inline image.
                 // A video that isn't autoplaying starts playing inline on its first tap.
-                if (image instanceof InlineVideos.VideoSpan
-                        && InlineVideos.onTap(tv, (InlineVideos.VideoSpan) image)) {
-                    return;
+                if (image instanceof InlineVideos.VideoSpan) {
+                    MediaToggle.otherMediaTapped(image);
+                    if (InlineVideos.onTap(tv, (InlineVideos.VideoSpan) image)) return;
                 }
 
+                // Album tap zones only with inline album navigation on; otherwise an album
+                // behaves like any other inline image.
                 boolean navigate = image instanceof AlbumImageSpan && Settings.inlineAlbumNavigation();
-                if (navigate && x < 0.33f) {
-                    ((AlbumImageSpan) image).step(tv, -1);
-                } else if (navigate && x > 0.67f) {
-                    ((AlbumImageSpan) image).step(tv, +1);
-                } else {
+                if (navigate && (x < 0.33f || x > 0.67f)) {
+                    MediaToggle.otherMediaTapped(image);
+                    ((AlbumImageSpan) image).step(tv, x < 0.33f ? -1 : +1);
+                } else if (!MediaToggle.onMediaTap(tv, image)) {
                     link.onClick(tv); // open the image/album the usual way
                 }
             } catch (Throwable t) {

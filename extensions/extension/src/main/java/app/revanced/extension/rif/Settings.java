@@ -30,9 +30,8 @@ public final class Settings {
     public static final String KEY_INLINE_POLLS_HIDE_URL = "INLINE_POLLS_HIDE_URL";
     public static final String KEY_INLINE_VIDEOS_PROGRESS_BAR = "INLINE_VIDEOS_PROGRESS_BAR";
     public static final String KEY_INLINE_MEDIA_TAP_EXPAND = "INLINE_MEDIA_TAP_EXPAND";
-    public static final String KEY_INLINE_MEDIA_HIDE_BUTTON = "INLINE_MEDIA_HIDE_BUTTON";
+    public static final String KEY_INLINE_MEDIA_BUTTONS = "INLINE_MEDIA_BUTTONS";
     public static final String KEY_INLINE_MEDIA_HIDE_BUTTON_NO_SMALL = "INLINE_MEDIA_HIDE_BUTTON_NO_SMALL";
-    public static final String KEY_INLINE_MEDIA_HIDE_BUTTON_SELECTED_ONLY = "INLINE_MEDIA_HIDE_BUTTON_SELECTED_ONLY";
     public static final String KEY_INLINE_TABLES = "INLINE_TABLES";
     public static final String KEY_INLINE_TABLES_SCROLL = "INLINE_TABLES_SCROLL";
     public static final String KEY_YOUTUBE_CAPTIONS_LANDSCAPE = "YOUTUBE_CAPTIONS_LANDSCAPE";
@@ -200,22 +199,31 @@ public final class Settings {
         return inlineMediaTapExpand() && !(inlineImages() && inlineVideos());
     }
 
-    /** "Hide button on inline media" (I-73), on by default. Ours only: off in tables-only mode. */
-    public static boolean inlineMediaHideButton() {
-        return !inlineTablesOnly() && get(KEY_INLINE_MEDIA_HIDE_BUTTON, true);
+    // "Inline media buttons" (I-73).
+    static final int BUTTONS_OFF = 0;
+    static final int BUTTONS_TAP = 1;
+    static final int BUTTONS_SELECTED = 2;
+
+    /** "Inline media buttons": a BUTTONS_* value, "Tap media" by default. Ours only: off in tables-only mode. */
+    static int inlineMediaButtons() {
+        if (inlineTablesOnly()) return BUTTONS_OFF;
+        try {
+            SharedPreferences p = prefs();
+            return mediaButtons(p == null ? null : p.getString(KEY_INLINE_MEDIA_BUTTONS, null));
+        } catch (Throwable t) {
+            return BUTTONS_TAP;
+        }
     }
 
-    /** "No hide button for small media": none on media drawn under ~64 dp wide or high. On by default. */
+    /** The BUTTONS_* value for the list setting's stored text (anything unknown is the default). */
+    static int mediaButtons(String stored) {
+        if ("off".equals(stored)) return BUTTONS_OFF;
+        return "selected".equals(stored) ? BUTTONS_SELECTED : BUTTONS_TAP;
+    }
+
+    /** "No hide button for small media" ("Selected comment" only): none under ~64 dp wide or high. On by default. */
     public static boolean hideButtonNoSmall() {
         return get(KEY_INLINE_MEDIA_HIDE_BUTTON_NO_SMALL, true);
-    }
-
-    /**
-     * "Only show hide button on selected comment": in comments, only the selected one (rif's
-     * highlighted comment) shows it; post bodies always do. On by default.
-     */
-    public static boolean hideButtonSelectedOnly() {
-        return get(KEY_INLINE_MEDIA_HIDE_BUTTON_SELECTED_ONLY, true);
     }
 
     /** Markdown tables drawn inline (on by default; independent of "Inline images"). */
