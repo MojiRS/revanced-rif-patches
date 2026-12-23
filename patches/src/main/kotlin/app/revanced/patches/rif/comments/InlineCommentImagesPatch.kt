@@ -10,7 +10,9 @@ import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patcher.patch.PatchException
 import app.revanced.patcher.patch.resourcePatch
 import app.revanced.patches.rif.settings.addRevancedPreferenceCategory
+import app.revanced.patches.rif.settings.addStringArray
 import app.revanced.patches.rif.settings.checkBoxPreference
+import app.revanced.patches.rif.settings.listPreference
 import app.revanced.patches.rif.settings.seekBarPreference
 import app.revanced.patches.rif.settings.revancedSettingsPatch
 import app.revanced.patches.rif.settings.revancedSettingsResourcePatch
@@ -39,6 +41,8 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
     dependsOn(revancedSettingsResourcePatch)
 
     execute {
+        addStringArray("revanced_inline_media_buttons_entries", listOf("Tap media", "Selected comment", "Off"))
+        addStringArray("revanced_inline_media_buttons_values", listOf("tap", "selected", "off"))
         addRevancedPreferenceCategory("Inline media") { doc, category ->
             category.appendChild(doc.checkBoxPreference("INLINE_IMAGES", "Inline images"))
             category.appendChild(
@@ -85,27 +89,21 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                     default = false,
                 ),
             )
-            // Shown whatever the other toggles are: it also works on tapped-open media.
+            // Enabled while media can show, the small-media box only with "Selected comment"
+            // (RevancedSettingsFragment).
             category.appendChild(
-                doc.checkBoxPreference(
-                    "INLINE_MEDIA_HIDE_BUTTON",
-                    "Hide button on inline media",
-                    summary = "Tap the link to show it again.",
-                ),
-            )
-            category.appendChild(
-                doc.checkBoxPreference(
-                    "INLINE_MEDIA_HIDE_BUTTON_SELECTED_ONLY",
-                    "Only show hide button on selected comment",
-                    dependency = "INLINE_MEDIA_HIDE_BUTTON",
-                    summary = "Post bodies always show it.",
+                doc.listPreference(
+                    "INLINE_MEDIA_BUTTONS",
+                    "Inline media buttons",
+                    "revanced_inline_media_buttons_entries",
+                    "revanced_inline_media_buttons_values",
+                    default = "tap",
                 ),
             )
             category.appendChild(
                 doc.checkBoxPreference(
                     "INLINE_MEDIA_HIDE_BUTTON_NO_SMALL",
                     "No hide button for small media",
-                    dependency = "INLINE_MEDIA_HIDE_BUTTON",
                     summary = "Such as emoji.",
                 ),
             )
@@ -436,6 +434,9 @@ val inlineCommentImagesPatch = bytecodePatch(
             """,
             ExternalLabel("rif", frameTouch.getInstruction(0)),
         )
+
+        // The buttons on inline media: open does what GO does in rif's link popup (MediaButtons.kt).
+        writeMediaToggleStubs()
 
         // 3) Full screen from an inline video continues where it was (FullscreenHandoff.kt).
         hookFullscreenHandoff()

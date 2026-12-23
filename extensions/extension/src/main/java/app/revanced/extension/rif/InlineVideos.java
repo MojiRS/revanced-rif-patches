@@ -101,7 +101,7 @@ public final class InlineVideos {
     // How long the last frame stays in place of the first after a video's surface goes
     // (e.g. a row hidden or scrolled away); covers rif's row animations.
     private static final long SNAPSHOT_MS = 1500;
-    private static final String RIF_MAIN_ACTIVITY = "com.andrewshu.android.reddit.MainActivity";
+    static final String RIF_MAIN_ACTIVITY = "com.andrewshu.android.reddit.MainActivity";
 
     // reddit.com/link/{id}/video/{mediaId}/player: a video embedded in a comment.
     private static final Pattern PLAYER_LINK = Pattern.compile(
@@ -552,6 +552,7 @@ public final class InlineVideos {
                     // controls (which take every tap) show.
                     TextView owner = textView.get();
                     if (owner != null && MediaToggle.hostTouch(this, ev, owner)) return true;
+                    if (ev.getActionMasked() == MotionEvent.ACTION_UP) MediaToggle.otherMediaTapped(span);
                     return super.dispatchTouchEvent(ev);
                 }
             };

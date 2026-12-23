@@ -1,5 +1,6 @@
 package app.revanced.extension.rif;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -20,5 +21,14 @@ public class SettingsTest {
         assertTrue(Settings.hideBareImageLinks());
         assertTrue(Settings.hideBareVideoLinks());
         assertTrue(Settings.videoProgressBar());
+    }
+
+    @Test
+    public void mediaButtonsDefaultToTap() {
+        assertEquals(Settings.BUTTONS_TAP, Settings.inlineMediaButtons());
+        assertEquals(Settings.BUTTONS_TAP, Settings.mediaButtons(null));
+        assertEquals(Settings.BUTTONS_TAP, Settings.mediaButtons("tap"));
+        assertEquals(Settings.BUTTONS_SELECTED, Settings.mediaButtons("selected"));
+        assertEquals(Settings.BUTTONS_OFF, Settings.mediaButtons("off"));
     }
 }

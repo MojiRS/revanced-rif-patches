@@ -84,7 +84,8 @@ public class RevancedSettingsFragment extends RifBaseSettingsFragment {
 
     private static boolean isGreyingKey(String key) {
         return Settings.KEY_INLINE_IMAGES.equals(key) || Settings.KEY_INLINE_VIDEOS.equals(key)
-                || Settings.KEY_INLINE_TABLES.equals(key) || Settings.KEY_INLINE_MEDIA_TAP_EXPAND.equals(key);
+                || Settings.KEY_INLINE_TABLES.equals(key) || Settings.KEY_INLINE_MEDIA_TAP_EXPAND.equals(key)
+                || Settings.KEY_INLINE_MEDIA_BUTTONS.equals(key);
     }
 
     /**
@@ -94,6 +95,7 @@ public class RevancedSettingsFragment extends RifBaseSettingsFragment {
      * tables; the size settings (their sliders follow their limit boxes) need images or videos.
      * the image and video sub-settings need their kind. Tap-to-expand counts as media for all of
      * these (its media uses them), and is itself enabled only while images or videos is off.
+     * The media buttons need media too, and the small-media box the "Selected comment" buttons.
      * A preference that isn't on the screen (tables-only mode drops some) is skipped.
      */
     private void applyGreying(boolean platinum) {
@@ -108,6 +110,9 @@ public class RevancedSettingsFragment extends RifBaseSettingsFragment {
         setEnabled(platinum, Settings.KEY_INLINE_VIDEOS_AUTOPLAY, videos || tap);
         setEnabled(platinum, Settings.KEY_INLINE_VIDEOS_HIDE_URL, videos || tap);
         setEnabled(platinum, Settings.KEY_INLINE_VIDEOS_PROGRESS_BAR, videos || tap);
+        setEnabled(platinum, Settings.KEY_INLINE_MEDIA_BUTTONS, media);
+        setEnabled(platinum, Settings.KEY_INLINE_MEDIA_HIDE_BUTTON_NO_SMALL,
+                media && Settings.inlineMediaButtons() == Settings.BUTTONS_SELECTED);
         setEnabled(platinum, Settings.KEY_INLINE_IMAGES_LONG_PRESS_SELECT, media || tables);
         setEnabled(platinum, Settings.KEY_INLINE_IMAGES_SCALE, media);
         setEnabled(platinum, Settings.KEY_INLINE_IMAGES_LIMIT_WIDTH, media);
