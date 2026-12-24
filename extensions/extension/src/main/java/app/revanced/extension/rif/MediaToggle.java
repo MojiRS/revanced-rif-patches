@@ -649,7 +649,15 @@ final class MediaToggle {
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             TextView tv = textView.get();
-            return tv != null && hostTouch(owner, event, tv);
+            return tv != null && (hostTouch(owner, event, tv) || InlineVideos.touchBelow(tv, event));
+        }
+    }
+
+    /** Has [tv]'s ancestors, up to its list row, hand over touches beside it (see HideDelegate). */
+    static void delegateRow(TextView tv) {
+        ViewParent p = tv.getParent();
+        for (int depth = 0; depth < 10 && p instanceof ViewGroup && !isRecycler(p); depth++, p = p.getParent()) {
+            delegate((ViewGroup) p, tv);
         }
     }
 

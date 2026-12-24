@@ -545,6 +545,8 @@ public final class InlineVideos {
         // without them (I-73), at the same place.
         PlayerViews.RoundButton hide;
         private boolean hidePressed;
+        // Takes touches just below the video while the new controls show (the bar is on its edge).
+        final SeekStrip strip;
         // The time pill's widths, position only and "position / length"; 0 until the length is known.
         int pillCurrent, pillFull;
 
@@ -576,6 +578,7 @@ public final class InlineVideos {
             video.setSurfaceTextureListener(this);
             box.addView(video, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            strip = new SeekStrip(ctx, this);
             // Last child (updateContainer finds Controls at index 1 of a box with 2 or more).
             progress = new ProgressLine(ctx, this);
             box.addView(progress, new FrameLayout.LayoutParams(
@@ -879,7 +882,10 @@ public final class InlineVideos {
     private static void remove(Overlay o) {
         o.controls.hide();
         ViewParent parent = o.box.getParent();
-        if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(o.box);
+        if (parent instanceof ViewGroup) {
+            ((ViewGroup) parent).removeView(o.box);
+            ((ViewGroup) parent).removeView(o.strip);
+        }
     }
 
     private static void positionOverlays(VideoSpan span) {
@@ -928,6 +934,37 @@ public final class InlineVideos {
         return false;
     }
 
+    // The strip a touch beside its body went down on.
+    private static WeakReference<SeekStrip> touchedStrip = new WeakReference<>(null);
+
+    /**
+     * A touch on an ancestor of [tv] that no child took: true if it began just below a video whose
+     * new controls show, which gets it (see SeekStrip).
+     */
+    static boolean touchBelow(TextView tv, MotionEvent ev) {
+        try {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                touchedStrip = new WeakReference<>(null);
+                List<Overlay> overlays = OVERLAYS.get(tv);
+                if (overlays == null) return false;
+                for (Overlay o : overlays) {
+                    if (o.strip.holds(ev.getRawX(), ev.getRawY())) touchedStrip = new WeakReference<>(o.strip);
+                }
+            }
+            SeekStrip strip = touchedStrip.get();
+            if (strip == null) return false;
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                touchedStrip = new WeakReference<>(null);
+            }
+            strip.forward(ev);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "touch below a video failed", t);
+            return false;
+        }
+    }
+
     /** Brings the new controls' buttons over [tv]'s videos up to date (selection, settings). */
     static void refreshButtons(TextView tv) {
         List<Overlay> overlays = OVERLAYS.get(tv);
@@ -944,6 +981,7 @@ public final class InlineVideos {
         Rect b = span.getDrawable().getBounds();
         if (!span.drawn) {
             o.box.setTranslationX(-100000); // until the text is drawn: keep it off the text
+            o.strip.follow();
             return;
         }
         o.box.setTranslationX(tv.getLeft() - container.getPaddingLeft()
@@ -956,6 +994,7 @@ public final class InlineVideos {
             lp.height = Math.max(1, b.height());
             o.box.setLayoutParams(lp);
         }
+        o.strip.follow();
     }
 
     /**
@@ -1972,6 +2011,7 @@ public final class InlineVideos {
 
         void hide() {
             shown = false;
+            overlay.strip.setVisibility(GONE);
             endDrag();
             removeCallbacks(tick);
             setVisibility(GONE);
@@ -2326,6 +2366,7 @@ public final class InlineVideos {
         void show() {
             unclip();
             super.show();
+            overlay.strip.show();
         }
 
         /** Lets the seek bar's dot stick out below the video, also at the bottom of a body. */
@@ -2462,6 +2503,85 @@ public final class InlineVideos {
             if (overlay.progress.drag >= 0) {
                 overlay.progress.drag = -1;
                 overlay.progress.update();
+            }
+        }
+    }
+
+    /**
+     * The strip just below a video whose new controls show: a drag there seeks and a tap hides the
+     * controls, as on the seek bar, instead of reaching the text (which selects the comment). It's a
+     * sibling of the video's box, since views don't get touches outside their parent, and lies under
+     * all boxes, so a video right below keeps its touches. Where the body ends sooner than the strip,
+     * the rest comes from the row (touchBelow).
+     */
+    private static final class SeekStrip extends View {
+        private static final float HEIGHT_DP = 14;
+        private final Overlay overlay;
+
+        SeekStrip(Context ctx, Overlay overlay) {
+            super(ctx);
+            this.overlay = overlay;
+            setVisibility(GONE);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        void show() {
+            TextView tv = overlay.textView.get();
+            ViewParent parent = overlay.box.getParent();
+            if (tv == null || !(parent instanceof FrameLayout) || tv.getParent() != parent) return;
+            FrameLayout container = (FrameLayout) parent;
+            if (getParent() == null) {
+                container.addView(this, container.indexOfChild(tv) + 1, new FrameLayout.LayoutParams(
+                        1, Math.round(dp(HEIGHT_DP)), Gravity.TOP | Gravity.START));
+            }
+            setVisibility(VISIBLE);
+            follow();
+            MediaToggle.delegateRow(tv);
+        }
+
+        /** Whether screen [rawX], [rawY] is on it, also where its parent ends sooner. */
+        boolean holds(float rawX, float rawY) {
+            if (getVisibility() != VISIBLE || getParent() == null) return false;
+            int[] loc = new int[2];
+            getLocationOnScreen(loc);
+            return rawX >= loc[0] && rawX < loc[0] + getWidth()
+                    && rawY >= loc[1] && rawY < loc[1] + getHeight();
+        }
+
+        /** Hands over a touch another view got. */
+        void forward(MotionEvent e) {
+            int[] loc = new int[2];
+            getLocationOnScreen(loc);
+            MotionEvent own = MotionEvent.obtain(e);
+            own.setLocation(e.getRawX() - loc[0], e.getRawY() - loc[1]);
+            onTouchEvent(own);
+            own.recycle();
+        }
+
+        /** Keeps it at the bottom edge of the video. */
+        void follow() {
+            if (getParent() == null) return;
+            ViewGroup.LayoutParams box = overlay.box.getLayoutParams(), lp = getLayoutParams();
+            setTranslationX(overlay.box.getTranslationX());
+            setTranslationY(overlay.box.getTranslationY() + box.height);
+            if (lp.width != box.width) {
+                lp.width = box.width;
+                setLayoutParams(lp);
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            // The buttons of an image right below come first.
+            TextView tv = overlay.textView.get();
+            if (tv != null && MediaToggle.hostTouch(this, e, tv)) return true;
+            if (e.getActionMasked() == MotionEvent.ACTION_UP) MediaToggle.otherMediaTapped(overlay.span);
+            int height = overlay.box.getHeight();
+            e.offsetLocation(0, height);
+            try {
+                return overlay.controls.onTouchEvent(e);
+            } finally {
+                e.offsetLocation(0, -height);
             }
         }
     }
