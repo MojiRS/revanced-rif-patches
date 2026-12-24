@@ -2570,8 +2570,10 @@ public final class InlineVideos {
             canvas.drawRect(0, 0, w, h, track);
             canvas.drawRect(0, 0, w * fraction, h, played);
             if (dotRadius <= 0) return;
-            canvas.drawCircle(w * fraction, h / 2f, dotRadius + dp(1), rim);
-            canvas.drawCircle(w * fraction, h / 2f, dotRadius, dot);
+            // Below the video it may stick out, but not past its sides.
+            float x = Math.max(dotRadius, Math.min(w - dotRadius, w * fraction));
+            canvas.drawCircle(x, h / 2f, dotRadius + dp(1), rim);
+            canvas.drawCircle(x, h / 2f, dotRadius, dot);
         }
     }
 
