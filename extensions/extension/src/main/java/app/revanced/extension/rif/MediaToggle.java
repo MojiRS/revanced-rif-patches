@@ -55,6 +55,9 @@ import java.util.WeakHashMap;
  *   a tap loads it inline ({@link InlineImages#expand}).</li>
  * </ul>
  *
+ * Videos: with "New player controls" the buttons are views of the player's overlay (InlineVideos);
+ * with the classic controls, only a hide button, drawn here like the images'.
+ *
  * The buttons can't be drawn in the text: its cached drawing would have to be re-recorded each time. So
  * each is a drawable in the ViewOverlay of the nearest ancestor that holds it whole (the comment's
  * column, or the post body's padded frame), placed from where the span was last drawn. Taps are caught
@@ -112,6 +115,16 @@ final class MediaToggle {
         return eligible(tv, span) && !tooSmall(span) && span.width() >= box && span.height() >= box;
     }
 
+    /** Whether video [span] gets buttons at all: share, copy and hide with its controls. */
+    static boolean videoButtons(TextView tv, InlineImages.FitImageSpan span) {
+        return Settings.inlineMediaButtons() != Settings.BUTTONS_OFF && eligible(tv, span) && !tooSmall(span);
+    }
+
+    /** "Selected comment", and [tv] is the selected comment's body: its videos show the hide button. */
+    static boolean videoSelected(TextView tv) {
+        return Settings.inlineMediaButtons() == Settings.BUTTONS_SELECTED && inSelectedComment(tv);
+    }
+
     /**
      * How far the hide button's centre is from the top and right edges of media [size] wide or high:
      * [gap] and half a [box], or the middle of media too small for a gap on both sides.
@@ -153,7 +166,7 @@ final class MediaToggle {
         return nav != null && nav.getVisibility() == View.VISIBLE;
     }
 
-    private static boolean isRecycler(Object o) {
+    static boolean isRecycler(Object o) {
         for (Class<?> c = o.getClass(); c != null; c = c.getSuperclass()) {
             if ("androidx.recyclerview.widget.RecyclerView".equals(c.getName())) return true;
         }
@@ -208,6 +221,7 @@ final class MediaToggle {
     /** Main thread: puts [tv]'s buttons where its media is now (none if none qualifies). */
     static void update(TextView tv) {
         place(tv);
+        InlineVideos.refreshButtons(tv); // the new controls' buttons are views of their own
         try {
             moveCounters(tv);
         } catch (Throwable t) {
@@ -284,20 +298,36 @@ final class MediaToggle {
             float oy = tv.getTotalPaddingTop() - tv.getScrollY();
             if (mode == Settings.BUTTONS_TAP) {
                 InlineImages.FitImageSpan span = shown();
-                if (span == null || !span.drawn || sp.getSpanStart(span) < 0 || !showsOnTap(tv, span)) return;
-                addTapButtons(buttons.list, span, ox + span.drawnX, oy + span.drawnY);
-                watch(tv);
-            } else if (inSelectedComment(tv)) {
-                for (InlineImages.FitImageSpan span : sp.getSpans(0, sp.length(), InlineImages.FitImageSpan.class)) {
-                    if (!span.drawn || !showsWhenSelected(tv, span)) continue;
-                    Button hide = hideButton(span, ox + span.drawnX, oy + span.drawnY);
-                    // On a low video the control bar reaches the button: it waits until the bar goes.
-                    if (span instanceof InlineVideos.VideoSpan && InlineVideos.controlsTop(tv, (InlineVideos.VideoSpan) span)
-                            < hide.cy - oy - span.drawnY + dp(BUTTON_DP) / 2) continue;
-                    buttons.list.add(hide);
+                if (span != null && span.drawn && sp.getSpanStart(span) >= 0 && showsOnTap(tv, span)) {
+                    addTapButtons(buttons.list, span, ox + span.drawnX, oy + span.drawnY);
+                    watch(tv);
                 }
             }
-            if (buttons.list.isEmpty()) return;
+            boolean selected = mode == Settings.BUTTONS_SELECTED && inSelectedComment(tv);
+            boolean newControls = Settings.newPlayerControls();
+            // The new controls' hide button isn't in the list, but a deselect must be noticed.
+            boolean follow = false;
+            for (InlineImages.FitImageSpan span : sp.getSpans(0, sp.length(), InlineImages.FitImageSpan.class)) {
+                if (!span.drawn) continue;
+                if (span instanceof InlineVideos.VideoSpan) {
+                    if (!videoButtons(tv, span)) continue;
+                    if (newControls) {
+                        follow |= selected;
+                        continue;
+                    }
+                    // The classic controls: the hide button with them, or in the selected comment.
+                    InlineVideos.VideoSpan video = (InlineVideos.VideoSpan) span;
+                    if (!selected && !InlineVideos.controlsShown(tv, video)) continue;
+                    if (span.width() < dp(BUTTON_DP) || span.height() < dp(BUTTON_DP)) continue;
+                    Button hide = hideButton(span, ox + span.drawnX, oy + span.drawnY);
+                    // On a low video the control bar reaches the button: it waits until the bar goes.
+                    if (InlineVideos.controlsTop(tv, video) < hide.cy - oy - span.drawnY + dp(BUTTON_DP) / 2) continue;
+                    buttons.list.add(hide);
+                } else if (selected && showsWhenSelected(tv, span)) {
+                    buttons.list.add(hideButton(span, ox + span.drawnX, oy + span.drawnY));
+                }
+            }
+            if (buttons.list.isEmpty() && !follow) return;
 
             // The host: the nearest ancestor that holds every button whole.
             int half = dp(BUTTON_DP) / 2;
@@ -346,7 +376,7 @@ final class MediaToggle {
                 buttons.watched.add(new WeakReference<>(v));
                 if (v != tv && v instanceof ViewGroup) delegate((ViewGroup) v, tv);
             }
-            delegate(host, tv);
+            if (!buttons.list.isEmpty()) delegate(host, tv);
             tv.removeOnAttachStateChangeListener(ATTACHED);
             tv.addOnAttachStateChangeListener(ATTACHED);
             BUTTONS.put(tv, buttons);
@@ -364,7 +394,12 @@ final class MediaToggle {
 
     /** A video in [tv] showed or hid its controls, or they were laid out. */
     static void controlsChanged(TextView tv) {
-        if (tv != null) updateLater(tv);
+        if (tv == null) return;
+        WeakReference<TextView> ref = new WeakReference<>(tv);
+        InlineImages.MAIN.post(() -> {
+            TextView t = ref.get();
+            if (t != null) update(t);
+        });
     }
 
     /** The four buttons of media whose top-left corner is at [left], [top] (in the TextView). */
@@ -646,7 +681,7 @@ final class MediaToggle {
     }
 
     /** SHARE in rif's link popup. */
-    private static void share(Context ctx, String url) {
+    static void share(Context ctx, String url) {
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
         send.putExtra(Intent.EXTRA_TEXT, url);
@@ -655,7 +690,7 @@ final class MediaToggle {
     }
 
     /** COPY in rif's link popup. */
-    private static void copy(Context ctx, String url) {
+    static void copy(Context ctx, String url) {
         ClipboardManager clipboard = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
         clipboard.setPrimaryClip(ClipData.newPlainText(null, url));
         Toast.makeText(ctx, rifString(ctx, "copied_url", "Copied URL."), Toast.LENGTH_SHORT).show();

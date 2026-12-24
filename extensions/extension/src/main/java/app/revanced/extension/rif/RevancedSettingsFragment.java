@@ -110,6 +110,7 @@ public class RevancedSettingsFragment extends RifBaseSettingsFragment {
         setEnabled(platinum, Settings.KEY_INLINE_VIDEOS_AUTOPLAY, videos || tap);
         setEnabled(platinum, Settings.KEY_INLINE_VIDEOS_HIDE_URL, videos || tap);
         setEnabled(platinum, Settings.KEY_INLINE_VIDEOS_PROGRESS_BAR, videos || tap);
+        setEnabled(platinum, Settings.KEY_INLINE_VIDEOS_NEW_CONTROLS, videos || tap);
         setEnabled(platinum, Settings.KEY_INLINE_MEDIA_BUTTONS, media);
         setEnabled(platinum, Settings.KEY_INLINE_MEDIA_BUTTONS_NO_SMALL,
                 media && Settings.inlineMediaButtons() != Settings.BUTTONS_OFF);

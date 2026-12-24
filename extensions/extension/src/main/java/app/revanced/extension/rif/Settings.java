@@ -29,6 +29,7 @@ public final class Settings {
     public static final String KEY_INLINE_VIDEOS_HIDE_URL = "INLINE_VIDEOS_HIDE_URL";
     public static final String KEY_INLINE_POLLS_HIDE_URL = "INLINE_POLLS_HIDE_URL";
     public static final String KEY_INLINE_VIDEOS_PROGRESS_BAR = "INLINE_VIDEOS_PROGRESS_BAR";
+    public static final String KEY_INLINE_VIDEOS_NEW_CONTROLS = "INLINE_VIDEOS_NEW_CONTROLS";
     public static final String KEY_INLINE_MEDIA_TAP_EXPAND = "INLINE_MEDIA_TAP_EXPAND";
     public static final String KEY_INLINE_MEDIA_BUTTONS = "INLINE_MEDIA_BUTTONS";
     public static final String KEY_INLINE_MEDIA_BUTTONS_NO_SMALL = "INLINE_MEDIA_BUTTONS_NO_SMALL";
@@ -258,6 +259,11 @@ public final class Settings {
     /** Thin progress line over the bottom edge of a started inline video while its controls are hidden. */
     public static boolean videoProgressBar() {
         return get(KEY_INLINE_VIDEOS_PROGRESS_BAR, true);
+    }
+
+    /** "New player controls": round buttons over inline videos; off: a bar like rif's player's. */
+    public static boolean newPlayerControls() {
+        return get(KEY_INLINE_VIDEOS_NEW_CONTROLS, true);
     }
 
     /** Captions on by default: landscape videos (also when the shape is unknown). Off unless turned on. */

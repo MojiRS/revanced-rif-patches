@@ -80,6 +80,13 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                     summary = "Always show a progress bar below inline videos.",
                 ),
             )
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "INLINE_VIDEOS_NEW_CONTROLS",
+                    "New player controls",
+                    summary = "When off, uses rif's style.",
+                ),
+            )
             // Tap to expand (I-73): enabled only while images or videos is off (RevancedSettingsFragment).
             category.appendChild(
                 doc.checkBoxPreference(
