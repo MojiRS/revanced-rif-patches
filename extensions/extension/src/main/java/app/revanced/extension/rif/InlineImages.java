@@ -1595,7 +1595,10 @@ public final class InlineImages {
             float badgeH = 20 * density;
             // Left of the hide button while that shows (I-73).
             float badgeRight = MediaToggle.counterRight(boxW, hideLeft, margin);
-            RectF badge = new RectF(badgeRight - textW - 2 * padX, margin, badgeRight, margin + badgeH);
+            // Level with that button (it is as far from the top as from the right).
+            float badgeTop = hideLeft == Float.MAX_VALUE ? margin
+                    : Math.max(0, (boxW - hideLeft + margin - badgeH) / 2);
+            RectF badge = new RectF(badgeRight - textW - 2 * padX, badgeTop, badgeRight, badgeTop + badgeH);
             // An album too narrow for both shows only the button.
             if (hideLeft == Float.MAX_VALUE || badge.left >= 0) {
                 canvas.drawRoundRect(badge, badgeH / 2, badgeH / 2, SCRIM);
@@ -1617,6 +1620,12 @@ public final class InlineImages {
 
         private boolean hasArrows(float r) {
             return Settings.inlineAlbumNavigation() && boxW >= 6 * r && boxH >= 3 * r;
+        }
+
+        /** The top of the arrows drawn, from the box's; MAX_VALUE without any. */
+        int arrowTop() {
+            float r = ARROW_DP * Resources.getSystem().getDisplayMetrics().density;
+            return hasArrows(r) ? Math.round(boxH / 2f - r) : Integer.MAX_VALUE;
         }
 
         /** Whether [x], [y] (in the box) is on one of the arrows drawn. */

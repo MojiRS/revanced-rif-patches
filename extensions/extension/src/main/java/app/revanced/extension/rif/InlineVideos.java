@@ -1919,7 +1919,7 @@ public final class InlineVideos {
     }
 
     /** One of rif's icons by name, in white; null if absent. */
-    private static Drawable whiteIcon(Context ctx, String name) {
+    static Drawable whiteIcon(Context ctx, String name) {
         int id = rifResource(ctx, name, "drawable");
         if (id == 0) return null;
         try {
@@ -1932,8 +1932,8 @@ public final class InlineVideos {
         }
     }
 
-    /** The up arrow of the hide button on images. */
-    private static Drawable hideIcon(Context ctx) {
+    /** The up arrow of the hide button, on videos and images. */
+    static Drawable hideIcon(Context ctx) {
         return whiteIcon(ctx, "ic_expand_less_white_18dp");
     }
 

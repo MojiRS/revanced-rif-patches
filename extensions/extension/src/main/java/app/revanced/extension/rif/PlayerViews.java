@@ -59,15 +59,21 @@ final class PlayerViews {
 
         @Override
         protected void onDraw(Canvas canvas) {
-            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = Math.min(cx, cy);
-            circle.setColor(isPressed() ? GREY_PRESSED : GREY);
-            canvas.drawCircle(cx, cy, r, circle);
-            if (icon == null) return;
-            int half = Math.round(r * iconScale);
-            int x = Math.round(cx), y = Math.round(cy);
-            icon.setBounds(x - half, y - half, x + half, y + half);
-            icon.draw(canvas);
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            drawButton(canvas, cx, cy, Math.min(cx, cy), circle, isPressed(), icon, iconScale);
         }
+    }
+
+    /** A button of radius [r] around [cx], [cy]; also for the buttons on images (MediaToggle). */
+    static void drawButton(Canvas canvas, float cx, float cy, float r, Paint circle, boolean pressed,
+                           Drawable icon, float iconScale) {
+        circle.setColor(pressed ? GREY_PRESSED : GREY);
+        canvas.drawCircle(cx, cy, r, circle);
+        if (icon == null) return;
+        int half = Math.round(r * iconScale);
+        int x = Math.round(cx), y = Math.round(cy);
+        icon.setBounds(x - half, y - half, x + half, y + half);
+        icon.draw(canvas);
     }
 
     /** "0:14 / 0:42" on a grey pill. */

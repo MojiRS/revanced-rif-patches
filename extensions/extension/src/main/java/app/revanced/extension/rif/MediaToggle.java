@@ -7,9 +7,9 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.res.Resources;
-import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Rect;
@@ -42,8 +42,8 @@ import java.util.WeakHashMap;
  * Buttons on inline media, and media shown and hidden on demand (I-73).
  *
  * <ul>
- *   <li><b>Buttons</b> ("Inline media buttons"): small boxes that look like rif's post-body collapse
- *   button. <i>Tap media</i>: a tap on an image shows four inside its corners (hide; open, share and
+ *   <li><b>Buttons</b> ("Inline media buttons"): round, like the new player controls'
+ *   (PlayerViews). <i>Tap media</i>: a tap on an image shows four inside its corners (hide; open, share and
  *   copy, which do what GO, SHARE and COPY do in rif's link popup) instead of opening that popup,
  *   until it or other media is tapped or it scrolls off screen. <i>Selected comment</i>: media in the
  *   selected comment has a hide button at the same place as in tap mode.</li>
@@ -71,8 +71,10 @@ final class MediaToggle {
 
     private static final String TAG = "RifInlineImages";
 
-    // Visible box (rif's: an 18 dp ImageView), touch area, and the "small media" limit, in dp.
-    private static final int BUTTON_DP = 18;
+    // Visible button (as on videos; down to the minimum on small media), touch area, and the "small
+    // media" limit, in dp.
+    private static final int BUTTON_DP = 28;
+    private static final int BUTTON_MIN_DP = 18;
     private static final int TOUCH_DP = 40;
     private static final int SMALL_DP = 64;
     // From a button to the media's edge, and at least that between two buttons.
@@ -98,7 +100,7 @@ final class MediaToggle {
     static boolean showsOnTap(TextView tv, InlineImages.FitImageSpan span) {
         return Settings.inlineMediaButtons() == Settings.BUTTONS_TAP && eligible(tv, span)
                 && !(span instanceof InlineVideos.VideoSpan) && !tooSmall(span)
-                && fits(span.width(), span.height(), dp(BUTTON_DP), dp(INSET_DP));
+                && fits(span.width(), span.height(), dp(BUTTON_MIN_DP), dp(INSET_DP));
     }
 
     /** Whether media [w] x [h] holds share, copy and open side by side, and hide above open, [gap] apart. */
@@ -107,11 +109,27 @@ final class MediaToggle {
     }
 
     /**
+     * The size of the buttons on media [w] x [h]: [max], or as much as leaves room for all four (see
+     * {@link #fits}) and keeps those in the corners off an album's arrows, which start [arrowTop] from
+     * the top (MAX_VALUE without arrows); at least [min].
+     */
+    static int buttonSize(int w, int h, int arrowTop, int min, int max, int gap) {
+        int room = Math.min((w - 4 * gap) / 3, (h - 3 * gap) / 2);
+        return Math.max(min, Math.min(max, Math.min(room, arrowTop - gap)));
+    }
+
+    private static int buttonSize(InlineImages.FitImageSpan span) {
+        int arrowTop = span instanceof InlineImages.AlbumImageSpan
+                ? ((InlineImages.AlbumImageSpan) span).arrowTop() : Integer.MAX_VALUE;
+        return buttonSize(span.width(), span.height(), arrowTop, dp(BUTTON_MIN_DP), dp(BUTTON_DP), dp(INSET_DP));
+    }
+
+    /**
      * "Selected comment": whether [span] gets a hide button while its comment is selected: any media
      * that holds it whole. Never in a post body: rif can collapse it.
      */
     private static boolean showsWhenSelected(TextView tv, InlineImages.FitImageSpan span) {
-        int box = dp(BUTTON_DP);
+        int box = dp(BUTTON_MIN_DP);
         return eligible(tv, span) && !tooSmall(span) && span.width() >= box && span.height() >= box;
     }
 
@@ -194,13 +212,15 @@ final class MediaToggle {
         final InlineImages.FitImageSpan span;
         final int action;
         final float cx, cy; // centre, in the TextView's coordinates
-        Drawable drawable;
+        final int half; // of its size
+        ButtonDrawable drawable;
 
-        Button(InlineImages.FitImageSpan span, int action, float cx, float cy) {
+        Button(InlineImages.FitImageSpan span, int action, float cx, float cy, int half) {
             this.span = span;
             this.action = action;
             this.cx = cx;
             this.cy = cy;
+            this.half = half;
         }
 
         boolean same(Button other) {
@@ -263,7 +283,7 @@ final class MediaToggle {
         if (buttons != null) {
             for (Button b : buttons.list) {
                 if (b.span != span || b.action != HIDE) continue;
-                return span.width() - hideInset(span.width(), dp(BUTTON_DP), dp(INSET_DP)) - dp(BUTTON_DP) / 2;
+                return span.width() - hideInset(span.width(), 2 * b.half, dp(INSET_DP)) - b.half;
             }
         }
         return Float.MAX_VALUE;
@@ -318,25 +338,28 @@ final class MediaToggle {
                     // The classic controls: the hide button with them, or in the selected comment.
                     InlineVideos.VideoSpan video = (InlineVideos.VideoSpan) span;
                     if (!selected && !InlineVideos.controlsShown(tv, video)) continue;
-                    if (span.width() < dp(BUTTON_DP) || span.height() < dp(BUTTON_DP)) continue;
-                    Button hide = hideButton(span, ox + span.drawnX, oy + span.drawnY);
-                    // On a low video the control bar reaches the button: it waits until the bar goes.
-                    if (InlineVideos.controlsTop(tv, video) < hide.cy - oy - span.drawnY + dp(BUTTON_DP) / 2) continue;
+                    int min = dp(BUTTON_MIN_DP);
+                    if (span.width() < min || span.height() < min) continue;
+                    // On a low video the control bar reaches the button, which shrinks for it; where
+                    // that isn't enough, it waits until the bar goes.
+                    int barTop = InlineVideos.controlsTop(tv, video);
+                    int box = Math.max(min, Math.min(buttonSize(span), barTop - dp(INSET_DP)));
+                    Button hide = hideButton(span, ox + span.drawnX, oy + span.drawnY, box);
+                    if (barTop < hide.cy - oy - span.drawnY + hide.half) continue;
                     buttons.list.add(hide);
                 } else if (selected && showsWhenSelected(tv, span)) {
-                    buttons.list.add(hideButton(span, ox + span.drawnX, oy + span.drawnY));
+                    buttons.list.add(hideButton(span, ox + span.drawnX, oy + span.drawnY, buttonSize(span)));
                 }
             }
             if (buttons.list.isEmpty() && !follow) return;
 
             // The host: the nearest ancestor that holds every button whole.
-            int half = dp(BUTTON_DP) / 2;
             float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
             for (Button b : buttons.list) {
-                minX = Math.min(minX, b.cx - half);
-                minY = Math.min(minY, b.cy - half);
-                maxX = Math.max(maxX, b.cx + half);
-                maxY = Math.max(maxY, b.cy + half);
+                minX = Math.min(minX, b.cx - b.half);
+                minY = Math.min(minY, b.cy - b.half);
+                maxX = Math.max(maxX, b.cx + b.half);
+                maxY = Math.max(maxY, b.cy + b.half);
             }
             ViewGroup host = null;
             float[] offset = null;
@@ -355,10 +378,10 @@ final class MediaToggle {
 
             Context ctx = tv.getContext();
             for (Button b : buttons.list) {
-                Drawable d = newButtonDrawable(ctx, b.action);
-                if (d == null) return;
-                int l = Math.round(b.cx + offset[0]) - half, t = Math.round(b.cy + offset[1]) - half;
-                d.setBounds(l, t, l + 2 * half, t + 2 * half);
+                ButtonDrawable d = newButtonDrawable(ctx, b.action);
+                int l = Math.round(b.cx + offset[0]) - b.half, t = Math.round(b.cy + offset[1]) - b.half;
+                d.setBounds(l, t, l + 2 * b.half, t + 2 * b.half);
+                d.setPressed(isPressed(b));
                 host.getOverlay().add(d);
                 b.drawable = d;
             }
@@ -385,11 +408,11 @@ final class MediaToggle {
         }
     }
 
-    /** The hide button of media whose top-left corner is at [left], [top] (in the TextView). */
-    private static Button hideButton(InlineImages.FitImageSpan span, float left, float top) {
-        int box = dp(BUTTON_DP), gap = dp(INSET_DP);
+    /** The hide button, [box] in size, of media whose top-left corner is at [left], [top] (in the TextView). */
+    private static Button hideButton(InlineImages.FitImageSpan span, float left, float top, int box) {
+        int gap = dp(INSET_DP);
         return new Button(span, HIDE, left + span.width() - hideInset(span.width(), box, gap),
-                top + hideInset(span.height(), box, gap));
+                top + hideInset(span.height(), box, gap), box / 2);
     }
 
     /** A video in [tv] showed or hid its controls, or they were laid out. */
@@ -404,13 +427,13 @@ final class MediaToggle {
 
     /** The four buttons of media whose top-left corner is at [left], [top] (in the TextView). */
     private static void addTapButtons(List<Button> list, InlineImages.FitImageSpan span, float left, float top) {
-        int half = dp(BUTTON_DP) / 2, gap = dp(INSET_DP);
+        int box = buttonSize(span), half = box / 2, gap = dp(INSET_DP);
         int in = gap + half; // from an edge to a button's centre
         float right = left + span.width(), bottom = top + span.height();
-        list.add(hideButton(span, left, top));
-        list.add(new Button(span, OPEN, right - in, bottom - in));
-        list.add(new Button(span, SHARE, left + in, bottom - in));
-        list.add(new Button(span, COPY, left + in + 2 * half + gap, bottom - in));
+        list.add(hideButton(span, left, top, box));
+        list.add(new Button(span, OPEN, right - in, bottom - in, half));
+        list.add(new Button(span, SHARE, left + in, bottom - in, half));
+        list.add(new Button(span, COPY, left + in + 2 * half + gap, bottom - in, half));
     }
 
     private static void clear(Buttons buttons) {
@@ -554,13 +577,18 @@ final class MediaToggle {
     // The button a touch went down on, per view that got the touch (the TextView, a video's box, an ancestor).
     private static final WeakHashMap<View, Button> GESTURES = new WeakHashMap<>();
 
-    /** The button whose touch area holds the touch at screen [rawX], [rawY], or null. */
-    private static Button hit(TextView tv, float rawX, float rawY) {
+    /** The button whose touch area holds [ev], a touch on [owner], or null. */
+    private static Button hit(View owner, TextView tv, MotionEvent ev) {
         Buttons buttons = BUTTONS.get(tv);
-        // A video's control bar keeps its taps where a touch area reaches it.
-        if (buttons == null || InlineVideos.onControls(tv, rawX, rawY)) return null;
+        if (buttons == null) return null;
         int[] loc = new int[2];
         tv.getLocationOnScreen(loc);
+        // In a comment, rif holds a touch back (TextSelectionDelayFrameLayout) and, unless it was a
+        // quick tap, sends the text a down of its own, whose raw position isn't the screen's.
+        float rawX = owner == tv ? loc[0] + ev.getX() : ev.getRawX();
+        float rawY = owner == tv ? loc[1] + ev.getY() : ev.getRawY();
+        // A video's control bar keeps its taps where a touch area reaches it.
+        if (InlineVideos.onControls(tv, rawX, rawY)) return null;
         float x = rawX - loc[0], y = rawY - loc[1];
         // Where two touch areas overlap (share and copy), the nearer button gets the touch.
         Button best = null;
@@ -572,7 +600,7 @@ final class MediaToggle {
             bestDistance = distance;
         }
         // On a short album a touch area reaches an arrow: that keeps its taps, except on the button itself.
-        if (best != null && bestDistance > dp(BUTTON_DP) / 2f && best.span instanceof InlineImages.AlbumImageSpan
+        if (best != null && bestDistance > best.half && best.span instanceof InlineImages.AlbumImageSpan
                 && ((InlineImages.AlbumImageSpan) best.span).onArrow(
                         x - tv.getTotalPaddingLeft() + tv.getScrollX() - best.span.drawnX,
                         y - tv.getTotalPaddingTop() + tv.getScrollY() - best.span.drawnY)) return null;
@@ -590,7 +618,7 @@ final class MediaToggle {
 
     /** The touch on [v] was cancelled (or became a long press). */
     static void textCancel(View v) {
-        GESTURES.remove(v);
+        endGesture(v);
     }
 
     /**
@@ -606,30 +634,51 @@ final class MediaToggle {
         }
     }
 
+    /** Forgets the button [owner]'s touch went down on, no longer drawn pressed, and returns it. */
+    private static Button endGesture(View owner) {
+        Button button = GESTURES.remove(owner);
+        if (button != null) showPressed(button, false);
+        return button;
+    }
+
+    private static boolean isPressed(Button button) {
+        for (Button b : GESTURES.values()) if (button.same(b)) return true;
+        return false;
+    }
+
+    /**
+     * Draws [button] pressed or not. By span and action, not by object: rif's highlight of the touched
+     * link lays the text out again, which makes the buttons anew during the touch.
+     */
+    private static void showPressed(Button button, boolean on) {
+        for (Buttons buttons : BUTTONS.values()) {
+            for (Button b : buttons.list) if (b.same(button) && b.drawable != null) b.drawable.setPressed(on);
+        }
+    }
+
     private static boolean track(View owner, TextView tv, MotionEvent ev) {
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
-                Button button = hit(tv, ev.getRawX(), ev.getRawY());
-                if (button == null) {
-                    GESTURES.remove(owner);
-                    return false;
-                }
+                Button button = hit(owner, tv, ev);
+                endGesture(owner);
+                if (button == null) return false;
                 GESTURES.put(owner, button);
+                showPressed(button, true);
                 return true;
             }
             case MotionEvent.ACTION_MOVE:
                 return GESTURES.containsKey(owner);
             case MotionEvent.ACTION_UP: {
-                Button button = GESTURES.remove(owner);
+                Button button = endGesture(owner);
                 if (button == null) return false;
-                if (button.same(hit(tv, ev.getRawX(), ev.getRawY()))) {
+                if (button.same(hit(owner, tv, ev))) {
                     // After this touch is dispatched: hiding changes the text under it.
                     tv.post(() -> run(tv, button));
                 }
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
-                return GESTURES.remove(owner) != null;
+                return endGesture(owner) != null;
             default:
                 return GESTURES.containsKey(owner);
         }
@@ -934,84 +983,42 @@ final class MediaToggle {
 
     // ---- the button's look --------------------------------------------------------------------
 
-    /** rif's post-body collapse button (its box and up arrow), or its box with [action]'s icon, tinted alike. */
-    private static Drawable newButtonDrawable(Context ctx, int action) {
-        Drawable background = themeDrawable(ctx, "collapseSelftextButtonBackground", "collapse_selftext_button_background_dark");
-        Drawable icon = action == HIDE
-                ? themeDrawable(ctx, "collapseSelftextButtonDrawable", "ic_expand_less_white_18dp")
-                : rifDrawable(ctx, action == OPEN ? "ic_fullscreen_white_24dp"
-                        : action == SHARE ? "ic_share_white_24dp" : "ic_content_copy_white_24dp");
-        if (background == null && icon == null) return null;
-        if (icon != null) {
-            icon = icon.mutate();
-            Integer tint = themeColor(ctx, "selftextStrokeColor");
-            if (tint != null) icon.setTint(tint);
-        }
-        // The other icons fill more of their square than the arrow: keep them off the box's outline.
-        return new ButtonDrawable(background, icon, action == HIDE ? 0 : dp(2));
-    }
-
-    private static Drawable rifDrawable(Context ctx, String name) {
-        int id = ctx.getResources().getIdentifier(name, "drawable", ctx.getPackageName());
-        return id == 0 ? null : ctx.getDrawable(id);
-    }
-
-    private static Drawable themeDrawable(Context ctx, String attr, String fallback) {
-        try {
-            Resources res = ctx.getResources();
-            int id = res.getIdentifier(attr, "attr", ctx.getPackageName());
-            if (id != 0) {
-                TypedArray a = ctx.obtainStyledAttributes(new int[]{id});
-                try {
-                    Drawable d = a.getDrawable(0);
-                    if (d != null) return d;
-                } finally {
-                    a.recycle();
-                }
-            }
-            return rifDrawable(ctx, fallback);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private static Integer themeColor(Context ctx, String attr) {
-        try {
-            int id = ctx.getResources().getIdentifier(attr, "attr", ctx.getPackageName());
-            if (id == 0) return null;
-            TypedArray a = ctx.obtainStyledAttributes(new int[]{id});
-            try {
-                return a.hasValue(0) ? a.getColor(0, 0) : null;
-            } finally {
-                a.recycle();
-            }
-        } catch (Throwable t) {
-            return null;
+    /** [action]'s button as the new player controls draw it: same circle, icon and icon size. */
+    private static ButtonDrawable newButtonDrawable(Context ctx, int action) {
+        switch (action) {
+            case HIDE:
+                return new ButtonDrawable(InlineVideos.hideIcon(ctx), 0.72f);
+            case OPEN:
+                return new ButtonDrawable(InlineVideos.whiteIcon(ctx, "exo_ic_fullscreen_enter"), 0.72f);
+            case SHARE:
+                return new ButtonDrawable(InlineVideos.whiteIcon(ctx, "ic_share_white_24dp"), 0.65f);
+            default:
+                return new ButtonDrawable(InlineVideos.whiteIcon(ctx, "ic_content_copy_white_24dp"), 0.65f);
         }
     }
 
     private static final class ButtonDrawable extends Drawable {
-        private final Drawable background;
+        private final Paint circle = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Drawable icon;
-        private final int iconInset;
+        private final float iconScale;
+        private boolean pressed;
 
-        ButtonDrawable(Drawable background, Drawable icon, int iconInset) {
-            this.background = background;
+        ButtonDrawable(Drawable icon, float iconScale) {
             this.icon = icon;
-            this.iconInset = iconInset;
+            this.iconScale = iconScale;
+        }
+
+        void setPressed(boolean on) {
+            if (pressed == on) return;
+            pressed = on;
+            invalidateSelf();
         }
 
         @Override
         public void draw(Canvas canvas) {
             Rect b = getBounds();
-            if (background != null) {
-                background.setBounds(b);
-                background.draw(canvas);
-            }
-            if (icon != null) {
-                icon.setBounds(b.left + iconInset, b.top + iconInset, b.right - iconInset, b.bottom - iconInset);
-                icon.draw(canvas);
-            }
+            PlayerViews.drawButton(canvas, b.exactCenterX(), b.exactCenterY(), b.width() / 2f, circle, pressed,
+                    icon, iconScale);
         }
 
         @Override
