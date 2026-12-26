@@ -1793,7 +1793,7 @@ public final class InlineImages {
     private static final Paint PLACEHOLDER = new Paint(Paint.ANTI_ALIAS_FLAG); // main thread
 
     static {
-        SCRIM.setColor(0x99000000);
+        SCRIM.setColor(PlayerViews.BACKGROUND);
         ARROW.setColor(0xFFFFFFFF);
         ARROW.setStyle(Paint.Style.STROKE);
         ARROW.setStrokeCap(Paint.Cap.ROUND);

@@ -13,16 +13,17 @@ import android.graphics.drawable.Drawable;
 import android.util.TypedValue;
 import android.view.View;
 
-/** The views of the new player controls (I-73): round buttons and the time pill, white on grey. */
+/** The views of the new player controls (I-73): round buttons and the time pill. */
 final class PlayerViews {
 
     private PlayerViews() {}
 
-    // #505050 at 60 %, and lighter while pressed.
-    private static final int GREY = 0x99505050;
-    private static final int GREY_PRESSED = 0xCC808080;
+    /** Behind everything drawn on inline media: buttons, album arrows and counter, time. Black at 50 %. */
+    static final int BACKGROUND = 0x80000000;
+    // Lighter than that on any picture.
+    private static final int BACKGROUND_PRESSED = 0xCC808080;
 
-    /** A white icon on a grey circle; [iconScale] is the icon's share of the button's size. */
+    /** A white icon on a dark circle; [iconScale] is the icon's share of the button's size. */
     static final class RoundButton extends View {
         private final Paint circle = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float iconScale;
@@ -67,7 +68,7 @@ final class PlayerViews {
     /** A button of radius [r] around [cx], [cy]; also for the buttons on images (MediaToggle). */
     static void drawButton(Canvas canvas, float cx, float cy, float r, Paint circle, boolean pressed,
                            Drawable icon, float iconScale) {
-        circle.setColor(pressed ? GREY_PRESSED : GREY);
+        circle.setColor(pressed ? BACKGROUND_PRESSED : BACKGROUND);
         canvas.drawCircle(cx, cy, r, circle);
         if (icon == null) return;
         int half = Math.round(r * iconScale);
@@ -76,7 +77,7 @@ final class PlayerViews {
         icon.draw(canvas);
     }
 
-    /** "0:14 / 0:42" on a grey pill. */
+    /** "0:14 / 0:42" on a dark pill. */
     static final class TimePill extends View {
         private final Paint pill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -85,7 +86,7 @@ final class PlayerViews {
 
         TimePill(Context ctx) {
             super(ctx);
-            pill.setColor(GREY);
+            pill.setColor(BACKGROUND);
             text.setColor(0xFFFFFFFF);
             // Capped so a large font size doesn't outgrow the pill.
             float density = ctx.getResources().getDisplayMetrics().density;

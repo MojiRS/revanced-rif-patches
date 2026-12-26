@@ -505,7 +505,7 @@ public final class InlineVideos {
     private static final Paint WHITE = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     static {
-        SCRIM.setColor(0x99000000);
+        SCRIM.setColor(PlayerViews.BACKGROUND);
         WHITE.setColor(0xFFFFFFFF);
     }
 
