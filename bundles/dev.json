@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-26T18:24:09",
-  "description": "Test build, not a release. For stable builds use main/bundles/stable.json.\n\n- The buttons on inline images now look like the ones on videos: round and see-through.\n- Fixed: a slow press on those buttons in a comment did nothing.\n",
-  "download_url": "https://raw.githubusercontent.com/MojiRS/revanced-rif-patches/test-builds/patches-1.11.0-dev29.rvp",
+  "created_at": "2026-12-26T18:43:27",
+  "description": "Test build, not a release. For stable builds use main/bundles/stable.json.\n\n- All buttons on inline images, albums and videos now have the same see-through black background.\n",
+  "download_url": "https://raw.githubusercontent.com/MojiRS/revanced-rif-patches/test-builds/patches-1.11.0-dev30.rvp",
   "signature_download_url": "N/A",
-  "version": "v1.11.0-dev29"
+  "version": "v1.11.0-dev30"
 }
