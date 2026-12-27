@@ -131,9 +131,10 @@ public final class InlineImages {
     // rif's own imgur API client ID (already shipped in the app and sent by its other imgur
     // requests). Used to list an album's images.
     private static final String IMGUR_AUTH = "Client-ID 4d7e2f74f1a519c";
-    // imgur.com/a/<id> or imgur.com/gallery/<id> (plain ids only).
-    private static final Pattern IMGUR_ALBUM = Pattern.compile(
-            "^https?://(?:www\\.|m\\.)?imgur\\.com/(a|gallery)/([A-Za-z0-9]+)/?(?:[?#].*)?$",
+    // imgur.com/a/<id> or imgur.com/gallery/<id>, where the id may follow the album's title
+    // (imgur.com/a/my-trip-AbC123x): ids have no hyphen, so it's what follows the last one.
+    static final Pattern IMGUR_ALBUM = Pattern.compile(
+            "^https?://(?:www\\.|m\\.)?imgur\\.com/(a|gallery)/(?:[^/?#]*-)?([A-Za-z0-9]+)/?(?:[?#].*)?$",
             Pattern.CASE_INSENSITIVE);
     // Album link -> its items (Album.NONE = not listable; fall back to og:image).
     private static final LruCache<String, Album> ALBUMS = new LruCache<>(128);

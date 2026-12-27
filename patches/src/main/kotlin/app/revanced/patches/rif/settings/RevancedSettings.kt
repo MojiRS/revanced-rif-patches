@@ -52,9 +52,13 @@ val revancedSettingsResourcePatch = resourcePatch(
         }
     }
 
-    // Patcheddit adds its own styled entry near the top. Put ours just below it. Patch
-    // order across bundles isn't guaranteed, so this runs in finalize, after every execute.
+    // In finalize, after every execute: the feature patches have added their settings by then, and
+    // patch order across bundles isn't guaranteed.
     finalize {
+        // Not every patch has settings: with only such patches selected, the screen is empty.
+        var empty = false
+        document(REVANCED_PREFS).use { doc -> empty = doc.documentElement.getElementsByTagName("*").length == 0 }
+
         document("res/xml/root_preferences.xml").use { doc ->
             val prefs = doc.getElementsByTagName("*")
             val all = (0 until prefs.length).map { prefs.item(it) as Element }
@@ -62,7 +66,10 @@ val revancedSettingsResourcePatch = resourcePatch(
             val theirs = all.firstOrNull {
                 it.getAttribute("android:key") == PATCHEDDIT_ENTRY_KEY || it.getAttribute("app:key") == PATCHEDDIT_ENTRY_KEY
             }
-            if (ours != null && theirs != null) {
+            if (ours != null && empty) {
+                ours.parentNode.removeChild(ours)
+            } else if (ours != null && theirs != null) {
+                // Patcheddit adds its own styled entry near the top. Put ours just below it.
                 theirs.parentNode.insertBefore(ours, theirs.nextSibling)
             }
         }

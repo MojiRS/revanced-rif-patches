@@ -18,6 +18,7 @@ import app.revanced.patches.rif.settings.revancedSettingsPatch
 import app.revanced.patches.rif.settings.revancedSettingsResourcePatch
 import app.revanced.patches.rif.shared.RIF_BUILDS
 import app.revanced.patches.rif.shared.RIF_COMPATIBILITY
+import app.revanced.patches.rif.shared.commentVideoStreamsPatch
 import app.revanced.patches.rif.shared.requireScratchRegister
 import app.revanced.patches.rif.shared.rifUserAgentMethod
 import com.android.tools.smali.dexlib2.Opcode
@@ -300,7 +301,8 @@ val inlineCommentImagesPatch = bytecodePatch(
     description = "Shows images, GIFs, videos and tables in comments and text posts inline.",
 ) {
     compatibleWith(*RIF_COMPATIBILITY)
-    dependsOn(inlineImagesSettingsResourcePatch, revancedSettingsPatch)
+    // commentVideoStreamsPatch: full screen on a comment video opens its link in rif's player.
+    dependsOn(inlineImagesSettingsResourcePatch, revancedSettingsPatch, commentVideoStreamsPatch)
 
     // Bring our extension (InlineImages) into the app.
     extendWith("extensions/extension.rve")

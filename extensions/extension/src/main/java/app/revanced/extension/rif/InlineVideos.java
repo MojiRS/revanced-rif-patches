@@ -195,6 +195,11 @@ public final class InlineVideos {
         if (video == null) return null;
         Poster poster = poster(video, network);
         if (poster == null) {
+            if (network) { // neither a frame nor a size: a dead link, or the network failed
+                RESOLVED.remove(url);
+                FAILED.put(url, SystemClock.uptimeMillis());
+                return null;
+            }
             if (video.width <= 0 || video.height <= 0) return InlineImages.Media.missingVideo(0, 0);
             int[] size = displaySize(video.width, video.height);
             return InlineImages.Media.missingVideo(size[0], size[1]);
@@ -342,7 +347,10 @@ public final class InlineVideos {
         }
     };
 
-    /** The video's still frame: cached, or grabbed if [network] (else null). */
+    /**
+     * The video's still frame: cached, or grabbed if [network] (else null). Also null if the
+     * grab found neither a frame nor the video's size.
+     */
     private static Poster poster(Video video, boolean network) {
         Poster poster = POSTERS.get(video.posterUrl);
         if (poster != null) return poster;
@@ -353,6 +361,7 @@ public final class InlineVideos {
         }
         if (!network) return null;
         poster = grabPoster(video);
+        if (poster == null) return null;
         // A failed grab (black box) isn't kept: the next render tries again.
         if (poster.frame != null) {
             POSTERS.put(video.posterUrl, poster);
@@ -361,7 +370,11 @@ public final class InlineVideos {
         return poster;
     }
 
-    /** Grabs the video's first frame (network), at most screen-wide. */
+    /**
+     * Grabs the video's first frame (network), at most screen-wide. Null if there's no frame and
+     * the size isn't known either: nothing is playable there (a deleted imgur video's link gives a
+     * web page).
+     */
     private static Poster grabPoster(Video video) {
         Bitmap frame = null;
         int w = video.width, h = video.height;
@@ -393,10 +406,7 @@ public final class InlineVideos {
             w = frame.getWidth();
             h = frame.getHeight();
         }
-        if (w <= 0 || h <= 0) {
-            w = 16;
-            h = 9;
-        }
+        if (w <= 0 || h <= 0) return null;
         int maxW = InlineImages.targetWidth();
         if (frame != null && frame.getWidth() > maxW) {
             Bitmap scaled = Bitmap.createScaledBitmap(frame, maxW,
