@@ -26,7 +26,7 @@ Setting: *Block ads*.
 
 ## Inline comment images
 
-Shows images, GIFs, videos and tables in comments and text posts inline.
+Shows images, GIFs, videos, tables, and polls in comments and text posts inline.
 
 **Polls**
 
@@ -84,7 +84,7 @@ rif resolves a `reddit.com/link/{id}/video/{mediaId}/player` link by looking `{i
 
 Fixes imgur albums crashing or failing to load when patched alongside the official ReVanced rif patches.
 
-The official patches move album loading from rif's defunct proxy to imgur's v3 API. This patch fixes the crash (or bounce back a page) caused by an invalid `String.concat` call in that code, and sends rif's imgur client ID with album requests, which the proxy used to add, so they aren't rejected as anonymous. Without the official patches, that code isn't present and this patch changes nothing.
+The official patches move album loading from rif's defunct proxy to imgur's v3 API. This patch fixes the crash (or bounce back a page) caused by an invalid `String.concat` call in that code, and sends rif's imgur client ID with album requests, which the proxy used to add, so they aren't rejected as anonymous. It also makes album links with a title in them (`imgur.com/a/my-trip-AbC123x`) open; rif used the title as part of the album's id. Without the official patches, that code isn't present and this patch changes nothing.
 
 ## Fix YouTube videos
 

@@ -298,7 +298,7 @@ private fun isBodySetText(insn: Instruction): Boolean {
 @Suppress("unused")
 val inlineCommentImagesPatch = bytecodePatch(
     name = "Inline comment images",
-    description = "Shows images, GIFs, videos and tables in comments and text posts inline.",
+    description = "Shows images, GIFs, videos, tables, and polls in comments and text posts inline.",
 ) {
     compatibleWith(*RIF_COMPATIBILITY)
     // commentVideoStreamsPatch: full screen on a comment video opens its link in rif's player.
