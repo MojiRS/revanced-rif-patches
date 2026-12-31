@@ -73,3 +73,5 @@ Reduce API calls	free	Lc4/q$b;.c(
 Reduce API calls	platinum	Ld4/q$b;.c(
 Reduce API calls	free	Lh3/d;.j(
 Reduce API calls	platinum	Li3/d;.j(
+Fix login	free	Lcom/andrewshu/android/reddit/login/oauth2/OAuth2Activity;.M0(
+Fix login	platinum	Lcom/andrewshu/android/reddit/login/oauth2/OAuth2Activity;.N0(

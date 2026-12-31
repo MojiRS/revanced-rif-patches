@@ -8,8 +8,8 @@ import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 
-private const val OAUTH2_ACTIVITY = "Lcom/andrewshu/android/reddit/login/oauth2/OAuth2Activity;"
-private const val SET_UA = "Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V"
+internal const val OAUTH2_ACTIVITY = "Lcom/andrewshu/android/reddit/login/oauth2/OAuth2Activity;"
+internal const val SET_UA = "Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V"
 
 /** The extension's holder of rif's user agent for our own Reddit requests: `setUserAgent(String)`. */
 internal const val REDDIT_API_EXTENSION = "Lapp/revanced/extension/rif/RedditApi;"

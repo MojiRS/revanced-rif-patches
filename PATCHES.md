@@ -274,3 +274,11 @@ How it works: each change is a small hook that calls the extension before rif's 
 - *Subreddit details:* the loader's start skips the request when the same subreddit was loaded in the last 30 minutes. rif also stores moderator status and its subreddit list from that reply, so hooks where rif changes the account, clears the moderator flags or deletes subreddits forget what was loaded.
 - *Link feed:* when rif opens a post from a link it adds the subreddit feed fragment and the thread fragment; the hook adds only the thread. The ← arrow opens the feed as rif does for a normal visit.
 - *Duplicates:* the request error handler skips the token refresh when the 403 is Reddit's block page; the profile's two loader sets are started once; the gallery loader returns a cached result (up to 20 galleries, 10 minutes) and stores each fresh one, except one Repair broken gallery images had to cut short because an image lookup got no answer or was skipped.
+
+## Fix login
+
+Fixes logging in when rif's login screen shows "You've been blocked by network security" instead of Reddit's login page.
+
+No settings.
+
+How it works: rif's login screen is a WebView that identifies itself with the same user agent as rif's API requests (with Spoof client, the spoofed app's). Reddit's website blocks that. A hook right after rif sets it puts back the WebView's own user agent, without the parts that mark it as a WebView, so the login page sees a normal mobile Chrome. API requests, including the one that finishes the login, keep the app's user agent.
