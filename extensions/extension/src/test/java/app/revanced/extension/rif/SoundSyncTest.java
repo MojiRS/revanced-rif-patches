@@ -7,6 +7,31 @@ import org.junit.Test;
 /** JVM tests for the sound/picture sync decision in {@link SoundSync}. */
 public class SoundSyncTest {
 
+    // I-86: one sound stall marks the position as coarse, even steps after it clear that again.
+    @Test
+    public void aSingleStallIsNotACoarseClock() {
+        assertEquals(0, SoundSync.coarseLeft(0, 290, 300));
+        int left = SoundSync.coarseLeft(0, 300, 1100);
+        assertEquals(SoundSync.COARSE_CLEAR_STEPS, left);
+        for (int i = 0; i < SoundSync.COARSE_CLEAR_STEPS; i++) {
+            assertEquals(true, left > 0);
+            left = SoundSync.coarseLeft(left, 310, 300);
+        }
+        assertEquals(0, left);
+        // A clock that reports in 500 ms steps keeps jumping, so it stays coarse.
+        for (int i = 0; i < 30; i++) left = SoundSync.coarseLeft(left, i % 2 == 0 ? 500 : 0, 300);
+        assertEquals(true, left > 0);
+    }
+
+    // A slideshow's position waits for each next frame and catches up; a stalled picture falls behind.
+    @Test
+    public void fewFramesAreNotAStall() {
+        assertEquals(true, SoundSync.fewFrames(900, 900));
+        assertEquals(true, SoundSync.fewFrames(1000, 900));
+        assertEquals(false, SoundSync.fewFrames(150, 900));
+        assertEquals(false, SoundSync.fewFrames(300, 600));
+    }
+
     // The sound normally runs 75-146 ms behind the picture: that alone must never re-seek.
     @Test
     public void normalLagDoesNotReseek() {

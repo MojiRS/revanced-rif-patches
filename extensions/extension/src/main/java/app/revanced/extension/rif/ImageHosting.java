@@ -1,7 +1,5 @@
 package app.revanced.extension.rif;
 
-import android.accounts.Account;
-import android.accounts.AccountManager;
 import android.annotation.TargetApi;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -71,7 +69,6 @@ public final class ImageHosting {
 
     private static final String TAG = "RifImageHosting";
     private static final String API = "https://oauth.reddit.com";
-    private static final String FALLBACK_VERSION = "5.6.22";
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
     /** Largest still image sent as is (bytes); larger ones are resized to this. */
@@ -88,6 +85,14 @@ public final class ImageHosting {
     private static final long POLL_TIMEOUT_MS = 30000;
     /** Videos are processed before the post shows up. */
     private static final long POLL_TIMEOUT_VIDEO_MS = 60000;
+    /** How long a post's websocket is listened to at most (a submit that never happens can't leak it). */
+    private static final long SOCKET_CAP_MS = 70000;
+    /**
+     * How long the post is awaited on the websocket alone before polling too. API test 2026-12-09:
+     * the message came 0.8-2 s after the submit reply for an image and for a video (on creation, not
+     * after processing).
+     */
+    private static final long SOCKET_WINDOW_MS = 10000;
     /** Slack (server clock vs this device's) when matching a post by title and creation time. */
     private static final long CLOCK_SLACK_S = 120;
 
@@ -107,13 +112,17 @@ public final class ImageHosting {
         final String posterUrl;
         /** When the upload finished (epoch ms). */
         final long uploadedAtMs;
-        /** Sent in a post (Reddit's refusal of that post clears it again), so a new post needs a new upload. */
+        /** Sent in a post (cleared again if Reddit refuses it or it never went out), so a new post needs a new upload. */
         boolean submitted;
         /** The "post as GIF" switch's last state, for a video restored without the switch on screen. */
         boolean gif;
         /** Title and time of the post made with this asset (see {@link #findPost}); not persisted. */
         String title;
         long submittedAtMs;
+        /** The upload's websocket_url (a video's own, not its poster's), which announces the post; may be null. */
+        String wsUrl;
+        /** Listening on {@link #wsUrl} since the submit started; not persisted. */
+        MediaSocket socket;
 
         Asset(String url, String id, String sourceString, Context context, String mime, String posterUrl,
                 long uploadedAtMs) {
@@ -186,6 +195,8 @@ public final class ImageHosting {
     private static final class Fixed {
         final c<String, String>[] pairs;
         final Asset asset;
+        /** rif asked for the parameters again: the first ones went out, so the asset may be used. */
+        boolean reused;
 
         Fixed(c<String, String>[] pairs, Asset asset) {
             this.pairs = pairs;
@@ -417,6 +428,7 @@ public final class ImageHosting {
             if (fixed != null) {
                 // rif's retry of the same task: send what the first attempt sent, and expect its post.
                 Log.w(TAG, "submit retried: reusing asset " + fixed.asset.id);
+                fixed.reused = true;
                 synchronized (ASSETS) {
                     pendingPost = fixed.asset;
                 }
@@ -490,11 +502,54 @@ public final class ImageHosting {
             pairs[kindAt] = c.a("kind", "image");
         }
         persist(asset);
+        listen(asset);
         synchronized (ASSETS) {
             pendingPost = asset;
         }
         if (task != null) FIXED.put(task, new Fixed(pairs, asset));
         return pairs;
+    }
+
+    /**
+     * The send stopped after {@link #fixParams} but before anything went out ({@link SelfPostMedia#submitParams}
+     * threw): the upload is still unused, so the next Send needs no new one. Never call this for a submit
+     * request that failed: that post may exist.
+     */
+    static void notSent(Object task) {
+        try {
+            Fixed fixed = task != null ? FIXED.get(task) : null;
+            if (fixed == null || fixed.reused) return;
+            FIXED.remove(task);
+            Asset asset = fixed.asset;
+            synchronized (ASSETS) {
+                if (pendingPost == asset) pendingPost = null;
+            }
+            asset.submitted = false;
+            persist(asset);
+            closeSocket(asset);
+        } catch (Throwable t) {
+            Log.w(TAG, "unsent asset not released", t);
+        }
+    }
+
+    /**
+     * Starts listening on the upload's websocket, before the post is sent so that its announcement can't
+     * be missed. One socket per asset: rif asks for the parameters twice, and the second ask reuses it.
+     */
+    private static void listen(Asset asset) {
+        try {
+            if (asset.socket == null && asset.wsUrl != null) {
+                asset.socket = MediaSocket.open(asset.wsUrl, SOCKET_CAP_MS);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "websocket not opened: " + t);
+        }
+    }
+
+    private static void closeSocket(Asset asset) {
+        MediaSocket s = asset.socket;
+        asset.socket = null;
+        if (s != null) s.close();
     }
 
     /** Tells the user why the submit stopped (a toast; rif adds its own "Submission failed" one). */
@@ -564,6 +619,7 @@ public final class ImageHosting {
             String text = new String(raw, UTF8);
             String userPage = pendingReplyUserPage(text);
             if (userPage == null) {
+                closeSocket(asset);
                 if (hasErrors(text) && asset.submitted) {
                     // Reddit refused the post: the upload is unused, so a retry needs no new one.
                     asset.submitted = false;
@@ -571,13 +627,14 @@ public final class ImageHosting {
                 }
                 return new ByteArrayInputStream(raw);
             }
-            String[] post = waitForPost(asset);
+            String[] post = waitForPost(asset, replyWebsocketUrl(text));
             String reply = post != null
                     ? successReply("https://www.reddit.com" + post[0], post[1])
                     : successReply(userPage, "");
             return new ByteArrayInputStream(reply.getBytes(UTF8));
         } catch (Throwable t) {
             Log.w(TAG, "response rewrite failed", t);
+            closeSocket(asset);
             return new ByteArrayInputStream(raw);
         }
     }
@@ -677,6 +734,8 @@ public final class ImageHosting {
     static final class Lease {
         String action;
         String id;
+        /** asset.websocket_url, or null. */
+        String ws;
         final List<String[]> fields = new ArrayList<>();
     }
 
@@ -685,7 +744,10 @@ public final class ImageHosting {
         JSONObject args = o.getJSONObject("args");
         Lease lease = new Lease();
         lease.action = args.getString("action");
-        lease.id = o.getJSONObject("asset").getString("asset_id");
+        JSONObject asset = o.getJSONObject("asset");
+        lease.id = asset.getString("asset_id");
+        String ws = asset.optString("websocket_url", "");
+        lease.ws = ws.length() > 0 ? ws : null;
         JSONArray fields = args.getJSONArray("fields");
         for (int i = 0; i < fields.length(); i++) {
             JSONObject f = fields.getJSONObject(i);
@@ -726,6 +788,17 @@ public final class ImageHosting {
             if (data.optString("url", "").length() > 0) return null;
             if (data.optString("websocket_url", "").length() == 0) return null;
             return data.optString("user_submitted_page", "");
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /** The submit reply's websocket_url, or null. */
+    static String replyWebsocketUrl(String body) {
+        try {
+            JSONObject data = new JSONObject(body).getJSONObject("json").optJSONObject("data");
+            String ws = data != null ? data.optString("websocket_url", "") : "";
+            return ws.length() > 0 ? ws : null;
         } catch (JSONException e) {
             return null;
         }
@@ -881,8 +954,10 @@ public final class ImageHosting {
         }
 
         Context app = ctx.getApplicationContext();
-        return new Asset(assetUrl(l.action, l.id), l.id, uri.toString(), app != null ? app : ctx, sniff.mime,
+        Asset made = new Asset(assetUrl(l.action, l.id), l.id, uri.toString(), app != null ? app : ctx, sniff.mime,
                 posterUrl, System.currentTimeMillis());
+        made.wsUrl = l.ws;
+        return made;
     }
 
     /** Keeps the asset in memory and in SharedPreferences (the URL field outlives this process). */
@@ -955,6 +1030,7 @@ public final class ImageHosting {
                 if (a.sourceString != null) o.put("src", a.sourceString);
                 if (a.mime != null) o.put("mime", a.mime);
                 if (a.posterUrl != null) o.put("poster", a.posterUrl);
+                if (a.wsUrl != null) o.put("ws", a.wsUrl);
                 o.put("at", a.uploadedAtMs);
                 o.put("sent", a.submitted);
                 o.put("gif", a.gif);
@@ -980,6 +1056,7 @@ public final class ImageHosting {
                 Asset a = new Asset(url, id, o.has("src") ? o.optString("src", null) : null, ctx,
                         o.has("mime") ? o.optString("mime", null) : null,
                         o.has("poster") ? o.optString("poster", null) : null, o.optLong("at", 0));
+                a.wsUrl = o.has("ws") ? o.optString("ws", null) : null;
                 a.submitted = o.optBoolean("sent", false);
                 a.gif = o.optBoolean("gif", false);
                 all.add(a);
@@ -1074,7 +1151,14 @@ public final class ImageHosting {
         } catch (java.io.UnsupportedEncodingException e) {
             throw new IllegalStateException(e);
         }
-        Resp lease = authed(ctx, API + "/api/media/asset.json", form.getBytes(UTF8));
+        RedditApi.Resp lease = authed(ctx, API + "/api/media/asset.json", form.getBytes(UTF8));
+        if (lease.code == 403 && lease.body != null && RedditBlocks.isBlockPage(lease.body.getBytes(UTF8))) {
+            // Reddit's edge "Blocked" page: short-lived (seen on quick repeated uploads), so retry
+            // after a pause. Before the token retry was limited to real token errors, a refresh
+            // plus retry happened to cover this.
+            Log.w(TAG, "asset request: Reddit's block page");
+            throw new RetryableException("Reddit blocked the upload for a moment (HTTP 403).");
+        }
         if (lease.code != 200) {
             Log.w(TAG, "asset request " + lease.code + ": " + lease.body);
             throw new UploadException("Reddit upload failed (HTTP " + lease.code + ").");
@@ -1166,122 +1250,92 @@ public final class ImageHosting {
 
     // ------------------------------------------------------------- requests
 
-    static final class Resp {
-        int code;
-        String body;
-    }
-
-    /** One request to oauth.reddit.com with the user's token; a 401/403 gets a fresh token and one retry. */
-    static Resp authed(Context ctx, String url, byte[] form) throws UploadException {
-        String token = token(ctx);
-        Resp r = call(ctx, url, form, token);
-        if (r.code == 401 || r.code == 403) {
-            try {
-                AccountManager.get(ctx).invalidateAuthToken("com.reddit", token);
-            } catch (Throwable ignored) {
-            }
-            token = token(ctx);
-            r = call(ctx, url, form, token);
-        }
-        return r;
-    }
-
-    private static Resp call(Context ctx, String url, byte[] form, String token) throws UploadException {
-        HttpURLConnection conn = null;
+    /**
+     * One request to oauth.reddit.com with the user's token ({@link RedditApi#authed}); a 401/403
+     * gets a fresh token and one retry. Failures become the upload errors shown to the user.
+     */
+    static RedditApi.Resp authed(Context ctx, String url, byte[] form) throws UploadException {
         try {
-            conn = (HttpURLConnection) new URL(url).openConnection();
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(30000);
-            conn.setRequestProperty("User-Agent", userAgent(ctx));
-            conn.setRequestProperty("Authorization", "bearer " + token);
-            if (form != null) {
-                conn.setDoOutput(true);
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-                OutputStream out = conn.getOutputStream();
-                out.write(form);
-                out.close();
-            }
-            Resp r = new Resp();
-            r.code = conn.getResponseCode();
-            r.body = readText(r.code >= 400 ? conn.getErrorStream() : conn.getInputStream());
-            return r;
+            return RedditApi.authed(ctx, url, form, 15000, 30000);
+        } catch (RedditApi.LoggedOut e) {
+            throw new UploadException("Log in to upload media.");
+        } catch (RedditApi.NoToken e) {
+            throw new UploadException("Reddit sign-in failed. Open rif and log in again.");
         } catch (IOException e) {
             Log.w(TAG, "request failed: " + e);
             throw new RetryableException("Reddit upload failed (network error).");
-        } finally {
-            if (conn != null) conn.disconnect();
         }
     }
 
     private static String userName(Context ctx) {
-        return ctx.getSharedPreferences("credentials", Context.MODE_PRIVATE).getString("username", null);
+        return RedditApi.userName(ctx);
     }
-
-    /** rif's own sign-in token for the logged-in account (blocking: background threads only). */
-    private static String token(Context ctx) throws UploadException {
-        String name = userName(ctx);
-        if (name == null || name.length() == 0) throw new UploadException("Log in to upload media.");
-        try {
-            String t = AccountManager.get(ctx).blockingGetAuthToken(new Account(name, "com.reddit"), "redditisfun_oauth2", false);
-            if (t != null && t.length() > 0) return t;
-        } catch (Exception e) {
-            Log.w(TAG, "token failed: " + e);
-        }
-        throw new UploadException("Reddit sign-in failed. Open rif and log in again.");
-    }
-
-    /** rif's own user agent (what its Reddit requests send, after any Spoof client patch); set by the patch. */
-    private static volatile String rifUserAgent;
 
     /** Called by the patched uploader with the result of rif's user-agent method. */
     public static void setUserAgent(String ua) {
-        if (ua != null && ua.length() > 0) rifUserAgent = ua;
-    }
-
-    private static String userAgent(Context ctx) {
-        String set = rifUserAgent;
-        if (set != null) return set;
-        String v = FALLBACK_VERSION;
-        try {
-            String name = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
-            if (name != null) v = name;
-        } catch (Throwable ignored) {
-        }
-        return "reddit is fun (Android) " + v;
+        RedditApi.setUserAgent(ua);
     }
 
     // ------------------------------------------------------ response lookup
 
     /**
-     * Polls the user's newest posts until the one for {@code asset} shows up (up to 30 s, a video 60 s
-     * as it is processed first); {permalink, id} or null.
+     * Waits for the post of {@code asset} (up to 30 s, a video 60 s as it is processed first);
+     * {permalink, id} or null. First on the upload's websocket, which announces the post without any
+     * request (a window of 10 s); then, and if the socket fails, by polling the user's
+     * newest posts as before, looking at the socket between polls. The socket is closed on return.
      */
-    private static String[] waitForPost(Asset asset) {
-        long end = System.currentTimeMillis() + (asset.isVideo() ? POLL_TIMEOUT_VIDEO_MS : POLL_TIMEOUT_MS);
+    private static String[] waitForPost(Asset asset, String replyWs) {
+        long start = System.currentTimeMillis();
+        long end = start + (asset.isVideo() ? POLL_TIMEOUT_VIDEO_MS : POLL_TIMEOUT_MS);
         try {
+            if (asset.socket == null && replyWs != null) {
+                // An older record (no websocket URL) or a lost socket: the reply's URL, if the post is not done yet.
+                asset.socket = MediaSocket.open(replyWs, SOCKET_CAP_MS);
+            }
+            MediaSocket socket = asset.socket;
+            if (socket != null) {
+                String[] post = fromSocket(socket.await(Math.min(SOCKET_WINDOW_MS, end - System.currentTimeMillis())), start);
+                if (post != null) return post;
+            }
             String name = userName(asset.context);
             if (name == null || name.length() == 0) return null;
             String url = API + "/user/" + URLEncoder.encode(name, "UTF-8") + "/submitted.json?sort=new&limit=5&raw_json=1";
             while (System.currentTimeMillis() < end) {
                 Thread.sleep(POLL_INTERVAL_MS);
-                Resp r = authed(asset.context, url, null);
+                RedditApi.Resp r = authed(asset.context, url, null);
                 if (r.code == 200) {
                     // The title match is only for videos, whose post may not carry the asset id.
                     String[] post = asset.isVideo()
                             ? findPost(r.body, asset.id, asset.title, asset.submittedAtMs / 1000 - CLOCK_SLACK_S)
                             : findPost(r.body, asset.id);
-                    if (post != null) return post;
+                    if (post != null) {
+                        Log.d(TAG, "post found by poll after " + (System.currentTimeMillis() - start) + " ms");
+                        return post;
+                    }
                 } else {
                     Log.w(TAG, "submitted listing " + r.code);
+                }
+                if (socket != null) {
+                    String[] post = fromSocket(socket.await(0), start);
+                    if (post != null) return post;
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Throwable t) {
             Log.w(TAG, "post lookup failed: " + t);
+        } finally {
+            closeSocket(asset);
         }
         return null;
+    }
+
+    /** The post a socket answer names, or null (no answer, "failed", or a URL without a post id). */
+    private static String[] fromSocket(String answer, long start) {
+        if (answer == null || MediaSocket.FAILED.equals(answer)) return null;
+        String[] post = MediaSocket.redirectPost(answer);
+        if (post != null) Log.d(TAG, "post found by socket after " + (System.currentTimeMillis() - start) + " ms");
+        return post;
     }
 
     // -------------------------------------------------------------- file io

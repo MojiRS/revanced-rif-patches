@@ -1,9 +1,5 @@
-#
-# https://help.github.com/articles/dealing-with-line-endings/
-#
-# Linux start script should use lf
-/gradlew        text eol=lf
+# LF everywhere (overrides Git for Windows' core.autocrlf=true); binaries are auto-detected.
+* text=auto eol=lf
 
-# These are Windows script files and should use crlf
+# Windows script files need CRLF.
 *.bat           text eol=crlf
-

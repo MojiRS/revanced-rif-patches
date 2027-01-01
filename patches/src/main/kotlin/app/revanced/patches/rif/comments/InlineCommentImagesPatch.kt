@@ -1,31 +1,40 @@
 package app.revanced.patches.rif.comments
 
+import app.revanced.patcher.extensions.ExternalLabel
 import app.revanced.patcher.extensions.InstructionExtensions.addInstructions
+import app.revanced.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.revanced.patcher.extensions.InstructionExtensions.getInstruction
 import app.revanced.patcher.extensions.InstructionExtensions.instructions
 import app.revanced.patcher.fingerprint
 import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patcher.patch.PatchException
 import app.revanced.patcher.patch.resourcePatch
 import app.revanced.patches.rif.settings.addRevancedPreferenceCategory
+import app.revanced.patches.rif.settings.addStringArray
 import app.revanced.patches.rif.settings.checkBoxPreference
+import app.revanced.patches.rif.settings.listPreference
 import app.revanced.patches.rif.settings.seekBarPreference
 import app.revanced.patches.rif.settings.revancedSettingsPatch
 import app.revanced.patches.rif.settings.revancedSettingsResourcePatch
 import app.revanced.patches.rif.shared.RIF_BUILDS
 import app.revanced.patches.rif.shared.RIF_COMPATIBILITY
+import app.revanced.patches.rif.shared.commentVideoStreamsPatch
 import app.revanced.patches.rif.shared.requireScratchRegister
+import app.revanced.patches.rif.shared.rifUserAgentMethod
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 
 private const val EXTENSION = "Lapp/revanced/extension/rif/InlineImages;"
 private const val TABLES_EXTENSION = "Lapp/revanced/extension/rif/InlineTables;"
 private const val STEP_SEEK_BAR = "Lapp/revanced/extension/rif/StepSeekBarPreference;"
+private const val POLLS_EXTENSION = "Lapp/revanced/extension/rif/Polls;"
 
-// Adds the "Inline media" category to the rif patches screen. Album navigation follows
-// "Inline images" and autoplay "Inline videos" (one dependency key each); the size settings and
-// long press depend on several, so RevancedSettingsFragment greys them live.
+// Adds the "Inline media" category to the rif patches screen. The image and video sub-settings,
+// the size settings and long press depend on several keys (tap to expand uses them too), so
+// RevancedSettingsFragment greys them live.
 val inlineImagesSettingsResourcePatch = resourcePatch(
     description = "Adds the Inline comment images settings.",
 ) {
@@ -33,13 +42,14 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
     dependsOn(revancedSettingsResourcePatch)
 
     execute {
+        addStringArray("revanced_inline_media_buttons_entries", listOf("Tap media", "Selected comment", "Off"))
+        addStringArray("revanced_inline_media_buttons_values", listOf("tap", "selected", "off"))
         addRevancedPreferenceCategory("Inline media") { doc, category ->
             category.appendChild(doc.checkBoxPreference("INLINE_IMAGES", "Inline images"))
             category.appendChild(
                 doc.checkBoxPreference(
                     "INLINE_IMAGES_HIDE_URL",
                     "Hide bare image links",
-                    dependency = "INLINE_IMAGES",
                     summary = "Hide image links that are just a URL without link text.",
                 ),
             )
@@ -47,7 +57,6 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                 doc.checkBoxPreference(
                     "INLINE_ALBUM_NAVIGATION",
                     "Inline album navigation",
-                    dependency = "INLINE_IMAGES",
                     summary = "Arrows on multi-image imgur albums to cycle images.",
                 ),
             )
@@ -56,14 +65,12 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                 doc.checkBoxPreference(
                     "INLINE_VIDEOS_AUTOPLAY",
                     "Autoplay inline videos",
-                    dependency = "INLINE_VIDEOS",
                 ),
             )
             category.appendChild(
                 doc.checkBoxPreference(
                     "INLINE_VIDEOS_HIDE_URL",
                     "Hide bare video links",
-                    dependency = "INLINE_VIDEOS",
                     summary = "Hide video links that are just a URL without link text.",
                 ),
             )
@@ -71,10 +78,45 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                 doc.checkBoxPreference(
                     "INLINE_VIDEOS_PROGRESS_BAR",
                     "Video progress bar",
-                    dependency = "INLINE_VIDEOS",
                     summary = "Always show a progress bar below inline videos.",
                 ),
             )
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "INLINE_VIDEOS_NEW_CONTROLS",
+                    "New player controls",
+                    summary = "When off, uses rif's style.",
+                ),
+            )
+            // Tap to expand (I-73): enabled only while images or videos is off (RevancedSettingsFragment).
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "INLINE_MEDIA_TAP_EXPAND",
+                    "Tap media links to show them inline",
+                    summary = "For images or videos turned off above.",
+                    default = false,
+                ),
+            )
+            // Enabled while media can show, the small-media box unless the buttons are off
+            // (RevancedSettingsFragment).
+            category.appendChild(
+                doc.listPreference(
+                    "INLINE_MEDIA_BUTTONS",
+                    "Inline media buttons",
+                    "revanced_inline_media_buttons_entries",
+                    "revanced_inline_media_buttons_values",
+                    default = "tap",
+                ),
+            )
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "INLINE_MEDIA_BUTTONS_NO_SMALL",
+                    "No buttons on small media",
+                    summary = "Such as emoji.",
+                ),
+            )
+            // Poll blocks are always on (no dependency); off, the link reads "View Poll in Browser".
+            category.appendChild(doc.checkBoxPreference("INLINE_POLLS_HIDE_URL", "Hide poll links"))
             // Size settings: enabled while images or videos is on (RevancedSettingsFragment
             // greys them live; a preference has only one dependency key).
             category.appendChild(doc.checkBoxPreference("INLINE_IMAGES_SCALE", "Scale inline media to fit"))
@@ -100,6 +142,14 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                 )
             }
             category.appendChild(doc.checkBoxPreference("INLINE_TABLES", "Inline tables"))
+            category.appendChild(
+                doc.checkBoxPreference(
+                    "INLINE_TABLES_SCROLL",
+                    "Scroll wide tables",
+                    dependency = "INLINE_TABLES",
+                    summary = "When off, wide tables shrink to fit.",
+                ),
+            )
             // Enabled while images, videos or tables is on (RevancedSettingsFragment).
             category.appendChild(
                 doc.checkBoxPreference(
@@ -194,6 +244,22 @@ internal val opSelftextBindFingerprint = fingerprint {
     }
 }
 
+// The thread loader's response parser (free n2.r.b0, Platinum o2.r.b0): (InputStream) -> List of
+// the /comments reply, listing 0 = the post. Matched by shape: the only (InputStream)->List method
+// that builds a CommentSectionHeaderDummyThing (the other builder, n2.j.b6, takes no stream). Polls
+// reads the post's poll_data from this reply (Polls.threadStream) instead of fetching it again.
+internal val threadParserFingerprint = fingerprint {
+    returns("Ljava/util/List;")
+    parameters("Ljava/io/InputStream;")
+    custom { method, _ ->
+        method.implementation?.instructions?.any {
+            it.opcode == Opcode.NEW_INSTANCE &&
+                (it as? ReferenceInstruction)?.reference?.toString() ==
+                "Lcom/andrewshu/android/reddit/things/objects/CommentSectionHeaderDummyThing;"
+        } == true
+    }
+}
+
 // androidx SeekBarPreference's SeekBar listener (an inner class). Its seekBarIncrement
 // only sets the arrow-key step, so a drag moves in steps of 1; snapping here (for our
 // StepSeekBarPreference only) makes the long-press delay slider move in 50 ms steps.
@@ -202,6 +268,18 @@ internal val seekBarProgressChangedFingerprint = fingerprint {
         classDef.type.startsWith("Landroidx/preference/SeekBarPreference$") &&
             method.name == "onProgressChanged" &&
             method.parameterTypes.map { it.toString() } == listOf("Landroid/widget/SeekBar;", "I", "Z")
+    }
+}
+
+// The frame rif wraps comment and post bodies in (name kept in both builds). Its dispatchTouchEvent
+// holds a touch back from the body and only watches for vertical moves; InlineTables.frameTouch runs
+// first, to scroll a wide inline table sideways (I-75).
+internal val bodyFrameDispatchTouchFingerprint = fingerprint {
+    custom { method, classDef ->
+        classDef.type == "Lcom/andrewshu/android/reddit/layout/TextSelectionDelayFrameLayout;" &&
+            method.name == "dispatchTouchEvent" &&
+            method.returnType == "Z" &&
+            method.parameterTypes.map { it.toString() } == listOf("Landroid/view/MotionEvent;")
     }
 }
 
@@ -220,10 +298,11 @@ private fun isBodySetText(insn: Instruction): Boolean {
 @Suppress("unused")
 val inlineCommentImagesPatch = bytecodePatch(
     name = "Inline comment images",
-    description = "Shows images, GIFs, videos and tables in comments and text posts inline.",
+    description = "Shows images, GIFs, videos, tables, and polls in comments and text posts inline.",
 ) {
     compatibleWith(*RIF_COMPATIBILITY)
-    dependsOn(inlineImagesSettingsResourcePatch, revancedSettingsPatch)
+    // commentVideoStreamsPatch: full screen on a comment video opens its link in rif's player.
+    dependsOn(inlineImagesSettingsResourcePatch, revancedSettingsPatch, commentVideoStreamsPatch)
 
     // Bring our extension (InlineImages) into the app.
     extendWith("extensions/extension.rve")
@@ -299,6 +378,74 @@ val inlineCommentImagesPatch = bytecodePatch(
                 "invoke-static { v$textViewRegister }, $EXTENSION->attach(Landroid/widget/TextView;)V",
             )
         }
+
+        // Polls: the comments-page post body gets its poll block, never the feed. Hooked at the
+        // entry of the binder's own (TextView, View)V helper (free e5.u.C / Platinum f5.u.C, which
+        // posts the collapse-button setup) that o() calls right after the rendered body's setText,
+        // so o() keeps just the one hook above. p1 = the body TextView.
+        val opBind = opSelftextBindFingerprint.method
+        val afterSetText = opBind.instructions.mapNotNull { insn ->
+            ((insn as? ReferenceInstruction)?.reference as? MethodReference)?.takeIf {
+                insn.opcode == Opcode.INVOKE_VIRTUAL && it.definingClass == opBind.definingClass &&
+                    it.returnType == "V" &&
+                    it.parameterTypes.map(Any::toString) == listOf("Landroid/widget/TextView;", "Landroid/view/View;")
+            }
+        }.distinctBy { it.name }.singleOrNull()
+            ?: throw PatchException("post body's (TextView, View) helper not found in ${opBind.definingClass}")
+        proxy(opSelftextBindFingerprint.classDef).mutableClass.methods.first {
+            it.name == afterSetText.name && it.parameterTypes.map(Any::toString) == afterSetText.parameterTypes.map(Any::toString)
+        }.addInstructions(
+            0,
+            "invoke-static { p1 }, $POLLS_EXTENSION->bind(Landroid/widget/TextView;)V",
+        )
+
+        // Polls also read poll_data from rif's own thread reply: the parser's stream (p1, v5 of 6
+        // registers) is wrapped at entry, so no scratch register is needed. Our own fetch stays as
+        // the fallback when the reply wasn't seen (cached bind, parse miss).
+        threadParserFingerprint.method.addInstructions(
+            0,
+            """
+                invoke-static { p1 }, $POLLS_EXTENSION->threadStream(Ljava/io/InputStream;)Ljava/io/InputStream;
+                move-result-object p1
+            """,
+        )
+
+        // Polls fetch the post's JSON with rif's user agent: Polls.rifUserAgent() is a stub
+        // (return null, one local) that now returns rif's (after any Spoof client patch).
+        val uaMethod = rifUserAgentMethod()
+        proxy(classes.first { it.type == POLLS_EXTENSION }).mutableClass.methods
+            .firstOrNull { it.name == "rifUserAgent" }?.addInstructions(
+                0,
+                """
+                    invoke-static { }, $uaMethod
+                    move-result-object v0
+                    return-object v0
+                """,
+            ) ?: throw PatchException("Polls.rifUserAgent not found")
+
+        // Tells Fix share links' poll handling that the bind hook above is there.
+        proxy(classes.first { it.type == POLLS_EXTENSION }).mutableClass.methods
+            .firstOrNull { it.name == "hooked" }?.addInstructions(0, "const/4 v0, 0x1\nreturn v0")
+            ?: throw PatchException("Polls.hooked not found")
+
+        // Sideways scrolling of wide tables: frameTouch(frame, event) at the entry of the body frame's
+        // dispatchTouchEvent; true = the touch is ours, return true. p0 = frame, p1 = event; v0 is a scratch
+        // local (5 registers, 2 parameters in both builds).
+        val frameTouch = bodyFrameDispatchTouchFingerprint.method
+        requireScratchRegister(frameTouch)
+        frameTouch.addInstructionsWithLabels(
+            0,
+            """
+                invoke-static { p0, p1 }, $TABLES_EXTENSION->frameTouch(Landroid/view/ViewGroup;Landroid/view/MotionEvent;)Z
+                move-result v0
+                if-eqz v0, :rif
+                return v0
+            """,
+            ExternalLabel("rif", frameTouch.getInstruction(0)),
+        )
+
+        // The buttons on inline media: open does what GO does in rif's link popup (MediaButtons.kt).
+        writeMediaToggleStubs()
 
         // 3) Full screen from an inline video continues where it was (FullscreenHandoff.kt).
         hookFullscreenHandoff()

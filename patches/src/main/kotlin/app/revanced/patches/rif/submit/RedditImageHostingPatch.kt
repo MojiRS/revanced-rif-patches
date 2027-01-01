@@ -16,6 +16,7 @@ import app.revanced.patcher.util.proxy.mutableTypes.MutableMethod
 import app.revanced.patches.rif.settings.revancedSettingsPatch
 import app.revanced.patches.rif.shared.RIF_COMPATIBILITY
 import app.revanced.patches.rif.shared.requireScratchRegister
+import app.revanced.patches.rif.shared.rifUserAgentMethod
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.ClassDef
@@ -125,44 +126,6 @@ private fun Method.hasString(vararg wanted: String): Boolean {
     return wanted.all { it in found }
 }
 
-private const val OAUTH2_ACTIVITY = "Lcom/andrewshu/android/reddit/login/oauth2/OAuth2Activity;"
-private const val SET_UA = "Landroid/webkit/WebSettings;->setUserAgentString(Ljava/lang/String;)V"
-
-/**
- * rif's user-agent method (free h3.d.g, Platinum's twin), found without its name or body: the Spoof
- * client patch rewrites it. OAuth2Activity (kept name) passes its result to setUserAgentString, so
- * it is the static no-arg String method invoked right before that call.
- */
-private fun BytecodePatchContext.rifUserAgentMethod(): String {
-    val activity = classes.firstOrNull { it.type == OAUTH2_ACTIVITY }
-        ?: throw PatchException("$OAUTH2_ACTIVITY not found")
-    val found = mutableSetOf<String>()
-    var calls = 0
-    for (m in activity.methods) {
-        val code = m.implementation?.instructions?.toList() ?: continue
-        for ((i, insn) in code.withIndex()) {
-            if (insn.opcode != Opcode.INVOKE_VIRTUAL || (insn as ReferenceInstruction).reference.toString() != SET_UA) continue
-            calls++
-            // Walk back to the move-result-object that fills the argument register.
-            val arg = (insn as com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction).registerD
-            for (j in i - 1 downTo maxOf(0, i - 4)) {
-                val mr = code[j]
-                if (mr.opcode == Opcode.MOVE_RESULT_OBJECT && (mr as OneRegisterInstruction).registerA == arg && j > 0) {
-                    val call = code[j - 1]
-                    if (call.opcode == Opcode.INVOKE_STATIC) {
-                        val ref = (call as ReferenceInstruction).reference as MethodReference
-                        if (ref.parameterTypes.isEmpty() && ref.returnType == "Ljava/lang/String;") found += ref.toString()
-                    }
-                    break
-                }
-            }
-        }
-    }
-    if (calls != 1 || found.size != 1) {
-        throw PatchException("rif user-agent method: expected 1 setUserAgentString call fed by a static String method, found $calls calls, ${found.size} methods")
-    }
-    return found.single()
-}
 
 private fun Method.params() = parameterTypes.map { it.toString() }
 
@@ -282,6 +245,17 @@ internal val replyDialogCreateFingerprint = fingerprint {
         classDef.type == REPLY_DIALOG && method.returnType == "V" && method.params() == listOf(BUNDLE) &&
             method.hasString("parentKind", "editThingName", "editBody")
     }
+}
+
+// The subreddit-about loader's response parser (free c4.n.i0, Platinum d4.n.i0): (InputStream) ->
+// RedditThing for /r/<name>/about.json, whole body in a catch-Exception. The one with this error
+// string; the sidebar's parser (SubredditDescriptionFallbackPatch) and the submit rules loader's
+// have the same signature but not the string. CommentMedia.aboutStream reads the sub's comment media
+// rules from the reply, so the reply dialog needn't ask Reddit again.
+internal val aboutParserFingerprint = fingerprint {
+    returns("Lcom/andrewshu/android/reddit/things/objects/RedditThing;")
+    parameters("Ljava/io/InputStream;")
+    custom { method, _ -> method.hasString("Error reading a Reddit from JSON. Invalid subreddit?") }
 }
 
 // CommentReplyTask (kept names in both builds): d0() builds the form parameters, j0(InputStream) parses the reply.
@@ -664,6 +638,17 @@ val redditImageHostingPatch = bytecodePatch(
                 invoke-virtual { p0 }, $requireArguments
                 move-result-object v0
                 invoke-static { p0, v$barRegister, v$editorRegister, v0 }, $COMMENT_MEDIA->onReplyDialog(Ljava/lang/Object;Landroid/view/View;Landroid/widget/EditText;$BUNDLE)V
+            """,
+        )
+
+        // Hook 5b: rif's about.json parser (5 registers, so p1 = v4 fits invoke-static; no scratch
+        // register needed): the reply is read once and handed on unchanged, and the sub's comment
+        // media rules in it are kept, so the dialog needn't ask for them.
+        aboutParserFingerprint.method.addInstructions(
+            0,
+            """
+                invoke-static { p1 }, $COMMENT_MEDIA->aboutStream(Ljava/io/InputStream;)Ljava/io/InputStream;
+                move-result-object p1
             """,
         )
 

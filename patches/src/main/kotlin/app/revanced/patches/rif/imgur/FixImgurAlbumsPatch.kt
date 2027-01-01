@@ -70,6 +70,7 @@ val fixImgurAlbumsPatch = bytecodePatch(
         val builderClasses = classes.filter { classDef -> classDef.methods.any { it.isImgurAlbumUriBuilder() } }
         for (classDef in builderClasses) {
             fixBrokenConcat(classDef.type)
+            dropTitleFromId(classDef.type)
             addClientIdHeader(classDef.type)
         }
     }
@@ -92,6 +93,29 @@ private fun BytecodePatchContext.fixBrokenConcat(builderClass: String) {
                 "invoke-virtual { v${call.registerC}, v${call.registerD} }, $CONCAT",
             )
         }
+    }
+}
+
+/**
+ * rif takes the link's last path part as the album id, but it may start with the album's title
+ * (imgur.com/a/my-trip-AbC123x), which the API doesn't find. Ids have no hyphen: keep what follows
+ * the last one (all of it if there's none). p0 = the id; v0 is a local, unused at the start.
+ */
+private fun BytecodePatchContext.dropTitleFromId(builderClass: String) {
+    val classDef = classes.first { it.type == builderClass }
+    for (method in proxy(classDef).mutableClass.methods) {
+        if (!method.isImgurAlbumUriBuilder()) continue
+        method.addInstructions(
+            0,
+            """
+                const/16 v0, 0x2d
+                invoke-virtual { p0, v0 }, Ljava/lang/String;->lastIndexOf(I)I
+                move-result v0
+                add-int/lit8 v0, v0, 0x1
+                invoke-virtual { p0, v0 }, Ljava/lang/String;->substring(I)Ljava/lang/String;
+                move-result-object p0
+            """,
+        )
     }
 }
 

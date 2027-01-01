@@ -6,10 +6,58 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.text.Layout;
+import android.text.style.LeadingMarginSpan;
+
 import org.junit.Test;
+
+import java.util.regex.Matcher;
 
 /** JVM tests for the pure URL and text helpers in {@link InlineImages}. */
 public class InlineImagesTest {
+
+    private static LeadingMarginSpan margin(int first, int rest) {
+        return new LeadingMarginSpan() {
+            @Override
+            public int getLeadingMargin(boolean isFirst) {
+                return isFirst ? first : rest;
+            }
+
+            @Override
+            public void drawLeadingMargin(Canvas c, Paint p, int x, int dir, int top, int baseline, int bottom,
+                    CharSequence text, int start, int end, boolean isFirst, Layout layout) {
+            }
+        };
+    }
+
+    // I-82: nested lists and quotes each take their share of the line.
+    @Test
+    public void indentsAddUp() {
+        assertEquals(0, InlineImages.indent(new LeadingMarginSpan[0]));
+        assertEquals(26, InlineImages.indent(new LeadingMarginSpan[]{margin(26, 26)}));
+        assertEquals(26 + 40 + 8, InlineImages.indent(
+                new LeadingMarginSpan[]{margin(26, 26), margin(0, 40), margin(8, 0)}));
+    }
+
+    private static String albumId(String url) {
+        Matcher m = InlineImages.IMGUR_ALBUM.matcher(url);
+        return m.matches() ? m.group(2) : null;
+    }
+
+    // I-90: an album link may carry the album's title before its id.
+    @Test
+    public void imgurAlbumLinks() {
+        assertEquals("AbC123x", albumId("https://imgur.com/a/AbC123x"));
+        assertEquals("AbC123x", albumId("https://imgur.com/a/my-trip-AbC123x"));
+        assertEquals("AbC123x", albumId("https://www.imgur.com/gallery/my-trip-AbC123x/?x=a-b#0"));
+        assertEquals("AbC123x", albumId("http://m.imgur.com/a/caf%C3%A9-AbC123x#a/b-c"));
+        assertNull(albumId("https://imgur.com/AbC123x"));
+        assertNull(albumId("https://imgur.com/a/my-trip-"));
+        assertNull(albumId("https://imgur.com/a/my-trip-AbC123x/more"));
+        assertNull(albumId("https://imgur.com/t/some-topic/AbC123x"));
+    }
 
     // attempts(): http:// must be tried as https:// first. imgur answers plain http with a 301 to
     // https and HttpURLConnection never follows http -> https, so trying http first fails.

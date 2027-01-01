@@ -38,6 +38,7 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.FrameLayout;
@@ -76,10 +77,10 @@ import java.util.regex.Pattern;
  * so the overlay can follow it.
  *
  * Videos play muted and looping (or wait for a tap, with autoplay off). A tap on a video
- * shows controls like rif's own player's: play/pause, sound, seek, and full screen (rif's
- * player). While they're
- * hidden, touches fall through the overlay to the TextView, so long press selects the
- * comment as on images. Reddit serves a video's sound as a separate file; unmuting downloads
+ * shows controls: play/pause, sound, loop, seek and full screen (rif's player), either round
+ * buttons over the video ("New player controls", with share, copy and hide) or a bar like
+ * rif's own player's. While they're hidden, touches fall through the overlay to the TextView,
+ * so long press selects the comment as on images. Reddit serves a video's sound as a separate file; unmuting downloads
  * it (SoundCache; streaming it made the sound cut out) and plays the copy with a second
  * MediaPlayer kept in sync.
  *
@@ -101,7 +102,7 @@ public final class InlineVideos {
     // How long the last frame stays in place of the first after a video's surface goes
     // (e.g. a row hidden or scrolled away); covers rif's row animations.
     private static final long SNAPSHOT_MS = 1500;
-    private static final String RIF_MAIN_ACTIVITY = "com.andrewshu.android.reddit.MainActivity";
+    static final String RIF_MAIN_ACTIVITY = "com.andrewshu.android.reddit.MainActivity";
 
     // reddit.com/link/{id}/video/{mediaId}/player: a video embedded in a comment.
     private static final Pattern PLAYER_LINK = Pattern.compile(
@@ -183,12 +184,22 @@ public final class InlineVideos {
      * [network] is false and it isn't cached.
      */
     static InlineImages.Media load(String url, boolean network) {
-        if (!Settings.inlineVideos()) return null;
+        return load(url, network, false);
+    }
+
+    /** As above; [force] (tap to expand) loads it even with inline videos off. */
+    static InlineImages.Media load(String url, boolean network, boolean force) {
+        if (!force && !Settings.inlineVideos()) return null;
         Video video = resolve(url, network);
         if (video == MISSING) return InlineImages.Media.missingVideo(0, 0);
         if (video == null) return null;
         Poster poster = poster(video, network);
         if (poster == null) {
+            if (network) { // neither a frame nor a size: a dead link, or the network failed
+                RESOLVED.remove(url);
+                FAILED.put(url, SystemClock.uptimeMillis());
+                return null;
+            }
             if (video.width <= 0 || video.height <= 0) return InlineImages.Media.missingVideo(0, 0);
             int[] size = displaySize(video.width, video.height);
             return InlineImages.Media.missingVideo(size[0], size[1]);
@@ -336,7 +347,10 @@ public final class InlineVideos {
         }
     };
 
-    /** The video's still frame: cached, or grabbed if [network] (else null). */
+    /**
+     * The video's still frame: cached, or grabbed if [network] (else null). Also null if the
+     * grab found neither a frame nor the video's size.
+     */
     private static Poster poster(Video video, boolean network) {
         Poster poster = POSTERS.get(video.posterUrl);
         if (poster != null) return poster;
@@ -347,6 +361,7 @@ public final class InlineVideos {
         }
         if (!network) return null;
         poster = grabPoster(video);
+        if (poster == null) return null;
         // A failed grab (black box) isn't kept: the next render tries again.
         if (poster.frame != null) {
             POSTERS.put(video.posterUrl, poster);
@@ -355,7 +370,11 @@ public final class InlineVideos {
         return poster;
     }
 
-    /** Grabs the video's first frame (network), at most screen-wide. */
+    /**
+     * Grabs the video's first frame (network), at most screen-wide. Null if there's no frame and
+     * the size isn't known either: nothing is playable there (a deleted imgur video's link gives a
+     * web page).
+     */
     private static Poster grabPoster(Video video) {
         Bitmap frame = null;
         int w = video.width, h = video.height;
@@ -387,10 +406,7 @@ public final class InlineVideos {
             w = frame.getWidth();
             h = frame.getHeight();
         }
-        if (w <= 0 || h <= 0) {
-            w = 16;
-            h = 9;
-        }
+        if (w <= 0 || h <= 0) return null;
         int maxW = InlineImages.targetWidth();
         if (frame != null && frame.getWidth() > maxW) {
             Bitmap scaled = Bitmap.createScaledBitmap(frame, maxW,
@@ -439,10 +455,7 @@ public final class InlineVideos {
     static final class VideoSpan extends InlineImages.FitImageSpan {
         final Video video;
         final URLSpan link;
-        // Main thread only.
-        boolean drawn;
-        float drawnX;
-        int drawnY;
+        // Main thread only. (Where it was drawn: drawn, drawnX, drawnY, inherited.)
         // The video's last frame, briefly drawn in place of the first after its surface goes.
         Drawable snapshot;
         // Playback state to restore when a player is rebuilt (after rif's window was hidden,
@@ -472,12 +485,7 @@ public final class InlineVideos {
                 if (!Settings.autoplayInlineVideos() && !PLAYERS.containsKey(this)) drawPlayIcon(canvas, b);
             }
             canvas.restore();
-            if (!drawn || x != drawnX || transY != drawnY) {
-                drawn = true;
-                drawnX = x;
-                drawnY = transY;
-                InlineImages.MAIN.post(() -> positionOverlays(this));
-            }
+            if (drawnAt(x, transY)) InlineImages.MAIN.post(() -> positionOverlays(this));
         }
 
         @Override
@@ -507,7 +515,7 @@ public final class InlineVideos {
     private static final Paint WHITE = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     static {
-        SCRIM.setColor(0x99000000);
+        SCRIM.setColor(PlayerViews.BACKGROUND);
         WHITE.setColor(0xFFFFFFFF);
     }
 
@@ -539,29 +547,138 @@ public final class InlineVideos {
         final WeakReference<TextView> textView;
         final FrameLayout box;
         final TextureView video;
-        final Controls controls;
+        Controls controls; // classic or new (see syncStyle)
         final ProgressLine progress;
         final VideoSpan span;
         Surface surface;
+        // New controls only: the hide button. Outside the controls, as a selected comment shows it
+        // without them (I-73), at the same place.
+        PlayerViews.RoundButton hide;
+        private boolean hidePressed;
+        // Takes touches just below the video while the new controls show (the bar is on its edge).
+        final SeekStrip strip;
+        // The time pill's widths, position only and "position / length"; 0 until the length is known.
+        int pillCurrent, pillFull;
 
         Overlay(TextView tv, VideoSpan span) {
             this.textView = new WeakReference<>(tv);
             this.span = span;
             Context ctx = tv.getContext();
-            box = new FrameLayout(ctx);
+            box = new FrameLayout(ctx) {
+                @Override
+                public boolean dispatchTouchEvent(MotionEvent ev) {
+                    if (hideTouch(ev)) return true;
+                    // The buttons of MediaToggle over the video (I-73) come first, even while the
+                    // controls (which take every tap) show.
+                    TextView owner = textView.get();
+                    if (owner != null && MediaToggle.hostTouch(this, ev, owner)) return true;
+                    if (ev.getActionMasked() == MotionEvent.ACTION_UP) MediaToggle.otherMediaTapped(span);
+                    return super.dispatchTouchEvent(ev);
+                }
+
+                @Override
+                protected void onLayout(boolean changed, int l, int t, int r, int b) {
+                    super.onLayout(changed, l, t, r, b);
+                    refreshButtons();
+                }
+            };
             box.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             video = new VideoTexture(ctx, this);
             video.setOpaque(false); // the still frame shows through until the video renders
             video.setSurfaceTextureListener(this);
-            controls = new Controls(ctx, this);
             box.addView(video, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            box.addView(controls, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            strip = new SeekStrip(ctx, this);
             // Last child (updateContainer finds Controls at index 1 of a box with 2 or more).
             progress = new ProgressLine(ctx, this);
             box.addView(progress, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Math.round(dp(PROGRESS_DP)), Gravity.BOTTOM));
+            addControls(ctx);
+        }
+
+        /** Puts the controls of the chosen style into the box: Controls second, under the line. */
+        private void addControls(Context ctx) {
+            boolean modern = Settings.newPlayerControls();
+            if (modern) {
+                hide = new PlayerViews.RoundButton(ctx, 0.72f);
+                hide.setIcon(hideIcon(ctx), rifText(ctx, "Hide", "Hide"));
+                hide.setVisibility(View.INVISIBLE);
+                hide.setOnClickListener(v -> {
+                    TextView owner = textView.get();
+                    // After this touch is dispatched: hiding changes the text under it.
+                    if (owner != null) owner.post(() -> MediaToggle.hide(owner, span));
+                });
+            } else {
+                hide = null;
+            }
+            controls = modern ? new NewControls(ctx, this) : new ClassicControls(ctx, this);
+            box.addView(controls, 1, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            if (hide != null) box.addView(hide, 2, new FrameLayout.LayoutParams(0, 0));
+            box.setClipChildren(!modern); // the seek bar's dot sticks out below the video
+        }
+
+        /** The "New player controls" setting changed since the controls were made: make them again. */
+        void syncStyle() {
+            try {
+                if (Settings.newPlayerControls() == (controls instanceof NewControls)) return;
+                controls.hide();
+                box.removeView(controls);
+                if (hide != null) box.removeView(hide);
+                addControls(box.getContext());
+                progress.update();
+            } catch (Throwable t) {
+                Log.w(TAG, "changing the controls failed", t);
+            }
+        }
+
+        /** Where the new controls' buttons go on a video [w] x [h]. */
+        PlayerLayout layout(int w, int h) {
+            TextView tv = textView.get();
+            return PlayerLayout.of(w, h, Resources.getSystem().getDisplayMetrics().density, pillCurrent,
+                    pillFull, tv != null && MediaToggle.videoButtons(tv, span));
+        }
+
+        /**
+         * Shows or hides share, copy and hide: they come with the controls; the hide button also
+         * while the comment is selected ("Selected comment").
+         */
+        void refreshButtons() {
+            if (hide == null) return;
+            try {
+                if (controls instanceof NewControls) ((NewControls) controls).arrange();
+                TextView tv = textView.get();
+                int[] at = tv == null ? null : layout(box.getWidth(), box.getHeight()).boxes[PlayerLayout.HIDE];
+                boolean show = at != null && (controls.shown || MediaToggle.videoSelected(tv));
+                if (at != null) place(hide, at);
+                int visibility = show ? View.VISIBLE : View.INVISIBLE;
+                if (hide.getVisibility() != visibility) hide.setVisibility(visibility);
+            } catch (Throwable t) {
+                Log.w(TAG, "video buttons update failed", t);
+            }
+        }
+
+        /** The hide button's taps while the controls are hidden, in its 40 dp touch area. */
+        private boolean hideTouch(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            if (action != MotionEvent.ACTION_DOWN && !hidePressed) return false;
+            if (hide == null) return false;
+            boolean on = layout(box.getWidth(), box.getHeight()).nearest(ev.getX(), ev.getY()) == PlayerLayout.HIDE;
+            if (action == MotionEvent.ACTION_DOWN) {
+                hidePressed = on && !controls.shown && hide.getVisibility() == View.VISIBLE;
+                hide.setPressed(hidePressed);
+                return hidePressed;
+            }
+            if (action == MotionEvent.ACTION_UP) {
+                hidePressed = false;
+                hide.setPressed(false);
+                MediaToggle.otherMediaTapped(span);
+                if (on) hide.performClick();
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                hidePressed = false;
+                hide.setPressed(false);
+            }
+            return true;
         }
 
         @Override
@@ -613,9 +730,12 @@ public final class InlineVideos {
             super.onWindowVisibilityChanged(visibility);
             if (visibility != VISIBLE) {
                 suspend(overlay);
-            } else if (overlay.span.resume != null && overlay.surface != null) {
-                play(overlay, true);
+                return;
             }
+            // Back from another screen, perhaps the settings: apply the control style. Posted, as
+            // this can run while the views are being attached.
+            post(overlay::syncStyle);
+            if (overlay.span.resume != null && overlay.surface != null) play(overlay, true);
         }
     }
 
@@ -648,14 +768,22 @@ public final class InlineVideos {
         int audioRef; // position the sound was asked to be at then
         boolean audioSettled; // the sound has advanced since, so its position can be trusted
         int audioNudge; // sound playback speed: 1 faster, -1 slower, 0 normal
-        int lastSyncVideoPos = -1;
+        // The picture is waiting (buffering, seeking, standing still) and the sound, which should be
+        // playing, is paused with it.
+        boolean audioHeld;
+        boolean buffering; // the video player said so
+        boolean audioTimed; // the pending sound start came with a seek, so it shows how long one takes
+        int lastSyncVideoPos = -1; // -1: none since the last seek or start
+        long videoMoveAt; // uptime and position of the last tick that saw the picture move
+        int videoMovePos;
+        boolean fewFrames; // the position stands still between frames: not a stall
         // Drift readings since the last sound seek (judged by their median), and whether the
         // sound's position is reported coarsely.
         final int[] driftWindow = new int[SoundSync.WINDOW];
         int driftCount;
         int lastAudioPos = -1;
         long lastAudioAt;
-        boolean audioCoarse;
+        int coarseLeft; // above 0: coarse (see SoundSync.coarseLeft)
         int audioLatency; // ms a sound seek takes to come back, measured (see syncAudio)
         long audioMoveAt; // uptime the sound position last changed
         boolean frozenTried; // already re-seeked a frozen sound once
@@ -709,8 +837,12 @@ public final class InlineVideos {
         try {
             List<VideoSpan> spans = new ArrayList<>();
             CharSequence text = tv.getText();
-            if (Settings.inlineVideos() && text instanceof Spanned) {
-                Collections.addAll(spans, ((Spanned) text).getSpans(0, text.length(), VideoSpan.class));
+            if (text instanceof Spanned) {
+                boolean videos = Settings.inlineVideos();
+                for (VideoSpan span : ((Spanned) text).getSpans(0, text.length(), VideoSpan.class)) {
+                    // Tapped open (tap to expand) plays with inline videos off, too.
+                    if (videos || span.forced) spans.add(span);
+                }
             }
             List<Overlay> overlays = OVERLAYS.get(tv);
             if (overlays == null) {
@@ -732,7 +864,11 @@ public final class InlineVideos {
                 FrameLayout container = (FrameLayout) parent;
                 for (VideoSpan span : spans) {
                     boolean present = false;
-                    for (Overlay o : overlays) present |= o.span == span;
+                    for (Overlay o : overlays) {
+                        if (o.span != span) continue;
+                        present = true;
+                        o.syncStyle();
+                    }
                     if (present) continue;
                     Overlay overlay = new Overlay(tv, span);
                     Rect b = span.getDrawable().getBounds();
@@ -756,13 +892,94 @@ public final class InlineVideos {
     private static void remove(Overlay o) {
         o.controls.hide();
         ViewParent parent = o.box.getParent();
-        if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(o.box);
+        if (parent instanceof ViewGroup) {
+            ((ViewGroup) parent).removeView(o.box);
+            ((ViewGroup) parent).removeView(o.strip);
+        }
     }
 
     private static void positionOverlays(VideoSpan span) {
         for (List<Overlay> overlays : OVERLAYS.values()) {
             for (Overlay o : overlays) if (o.span == span) position(o);
         }
+    }
+
+    /** Whether [span]'s controls show in [tv]. */
+    static boolean controlsShown(TextView tv, VideoSpan span) {
+        List<Overlay> overlays = OVERLAYS.get(tv);
+        if (overlays != null) {
+            for (Overlay o : overlays) if (o.span == span && o.controls.shown) return true;
+        }
+        return false;
+    }
+
+    /** The top of the classic control bar over [span] in [tv], from the video's top; MAX_VALUE without one. */
+    static int controlsTop(TextView tv, VideoSpan span) {
+        List<Overlay> overlays = OVERLAYS.get(tv);
+        if (overlays != null) {
+            for (Overlay o : overlays) {
+                if (o.span == span && o.controls.shown && o.controls instanceof ClassicControls) {
+                    return ((ClassicControls) o.controls).bar.getTop();
+                }
+            }
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    /**
+     * Whether screen [rawX], [rawY] is on controls over a video in [tv] that keep their own touches:
+     * the classic bar, or anywhere on a video showing the new controls.
+     */
+    static boolean onControls(TextView tv, float rawX, float rawY) {
+        List<Overlay> overlays = OVERLAYS.get(tv);
+        if (overlays == null) return false;
+        int[] loc = new int[2];
+        for (Overlay o : overlays) {
+            if (!o.controls.shown) continue;
+            View area = o.controls instanceof ClassicControls ? ((ClassicControls) o.controls).bar : o.controls;
+            area.getLocationOnScreen(loc);
+            if (rawX >= loc[0] && rawX < loc[0] + area.getWidth()
+                    && rawY >= loc[1] && rawY < loc[1] + area.getHeight()) return true;
+        }
+        return false;
+    }
+
+    // The strip a touch beside its body went down on.
+    private static WeakReference<SeekStrip> touchedStrip = new WeakReference<>(null);
+
+    /**
+     * A touch on an ancestor of [tv] that no child took: true if it began just below a video whose
+     * new controls show, which gets it (see SeekStrip).
+     */
+    static boolean touchBelow(TextView tv, MotionEvent ev) {
+        try {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                touchedStrip = new WeakReference<>(null);
+                List<Overlay> overlays = OVERLAYS.get(tv);
+                if (overlays == null) return false;
+                for (Overlay o : overlays) {
+                    if (o.strip.holds(ev.getRawX(), ev.getRawY())) touchedStrip = new WeakReference<>(o.strip);
+                }
+            }
+            SeekStrip strip = touchedStrip.get();
+            if (strip == null) return false;
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                touchedStrip = new WeakReference<>(null);
+            }
+            strip.forward(ev);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "touch below a video failed", t);
+            return false;
+        }
+    }
+
+    /** Brings the new controls' buttons over [tv]'s videos up to date (selection, settings). */
+    static void refreshButtons(TextView tv) {
+        List<Overlay> overlays = OVERLAYS.get(tv);
+        if (overlays == null) return;
+        for (Overlay o : overlays) o.refreshButtons();
     }
 
     /** Moves/sizes the overlay onto the span's last drawn box in its TextView. */
@@ -774,6 +991,7 @@ public final class InlineVideos {
         Rect b = span.getDrawable().getBounds();
         if (!span.drawn) {
             o.box.setTranslationX(-100000); // until the text is drawn: keep it off the text
+            o.strip.follow();
             return;
         }
         o.box.setTranslationX(tv.getLeft() - container.getPaddingLeft()
@@ -786,6 +1004,7 @@ public final class InlineVideos {
             lp.height = Math.max(1, b.height());
             o.box.setLayoutParams(lp);
         }
+        o.strip.follow();
     }
 
     /**
@@ -849,6 +1068,14 @@ public final class InlineVideos {
                     clearSnapshot(span, player.owner);
                     if (!player.played && !player.paused) player.played = true;
                     overlayChanged(player);
+                } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                    player.buffering = true;
+                    player.lastSyncVideoPos = -1; // movement up to now doesn't count as going on
+                    holdAudio(player);
+                } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                    player.buffering = false;
+                    player.lastSyncVideoPos = -1;
+                    releaseAudio(player);
                 }
                 return false;
             });
@@ -865,11 +1092,8 @@ public final class InlineVideos {
                     overlayChanged(player);
                     return;
                 }
-                seek(player, 0);
-                if (!player.paused) {
-                    m.start();
-                    if (player.audio != null && player.audioPrepared && !player.muted) player.audio.start();
-                }
+                seek(player, 0); // the sound starts over once the picture is there
+                if (!player.paused) m.start();
             });
             mp.setOnErrorListener((m, what, extra) -> {
                 Log.w(TAG, "playback error " + what + "/" + extra + ": " + span.video.url);
@@ -976,22 +1200,19 @@ public final class InlineVideos {
         }
         try {
             if (paused) {
-                player.video.pause();
+                // Not on a player that never started (resumed paused): pause() there is an error.
+                if (player.video.isPlaying()) player.video.pause();
                 pauseAudio(player);
             } else {
                 player.video.start();
-                if (player.audio != null && player.audioPrepared && !player.muted) {
-                    seekAudio(player, player.position() + player.audioLatency);
-                    player.audio.start();
-                    startSync();
-                }
+                playAudio(player);
             }
         } catch (Throwable t) {
             Log.w(TAG, "pause/resume failed", t);
         }
     }
 
-    /** Seeks to [ms] exactly (not just to a keyframe), sound included. */
+    /** Seeks to [ms] exactly (not just to a keyframe), sound included; the sound waits for the picture. */
     private static void seek(Player player, int ms) {
         if (!player.prepared) return;
         player.seekTarget = ms;
@@ -1016,6 +1237,7 @@ public final class InlineVideos {
         player.ended = false; // a seek leaves the end: play continues from there
         player.seeking = true;
         try {
+            holdAudio(player);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 player.video.seekTo(ms, MediaPlayer.SEEK_CLOSEST);
             } else {
@@ -1026,6 +1248,7 @@ public final class InlineVideos {
             player.seeking = false;
             player.seekTarget = -1;
             Log.w(TAG, "seek failed", t);
+            releaseAudio(player);
         }
     }
 
@@ -1037,10 +1260,12 @@ public final class InlineVideos {
             startSeek(player, next);
         } else {
             player.seekTarget = -1;
+            player.lastSyncVideoPos = -1;
             if (player.startAfterSeek) {
                 player.startAfterSeek = false;
                 if (!player.paused) setPaused(player, false);
             }
+            releaseAudio(player);
         }
     }
 
@@ -1066,12 +1291,8 @@ public final class InlineVideos {
                 pauseAudio(player);
             } else if (player.audio == null && tv != null) {
                 loadSound(player, tv.getContext().getApplicationContext());
-            } else if (player.audio != null && player.audioPrepared) {
-                seekAudio(player, player.position() + player.audioLatency);
-                if (!player.paused) {
-                    player.audio.start();
-                    startSync();
-                }
+            } else {
+                playAudio(player); // paused: when the picture is played again
             }
         } catch (Throwable t) {
             Log.w(TAG, "mute toggle failed", t);
@@ -1123,11 +1344,7 @@ public final class InlineVideos {
             audio.setOnPreparedListener(m -> {
                 if (player.audio != m) return;
                 player.audioPrepared = true;
-                seekAudio(player, player.position() + player.audioLatency);
-                if (!player.muted && !player.paused) {
-                    m.start();
-                    startSync();
-                }
+                playAudio(player);
             });
             audio.setOnSeekCompleteListener(m -> {
                 if (player.audio == m) player.audioSeeking = false;
@@ -1192,6 +1409,7 @@ public final class InlineVideos {
         player.audioSeeking = true;
         player.audioSeekAt = SystemClock.uptimeMillis();
         player.audioRef = ms;
+        player.audioTimed = true;
         player.audioSettled = false;
         player.driftCount = 0;
         player.lastAudioPos = -1;
@@ -1199,7 +1417,56 @@ public final class InlineVideos {
         player.audio.seekTo(ms);
     }
 
+    /** Starts the sound at the picture's position, if it should be playing: at once, or held until the picture moves. */
+    private static void playAudio(Player player) {
+        if (!needsSync(player)) return;
+        player.lastSyncVideoPos = -1;
+        player.audioHeld = player.seeking || player.buffering;
+        if (!player.audioHeld) {
+            seekAudio(player, player.position() + player.audioLatency);
+            player.audio.start();
+        }
+        startSync();
+    }
+
+    /** Pauses sound that should be playing, for as long as the picture isn't moving (see releaseAudio). */
+    private static void holdAudio(Player player) {
+        if (!needsSync(player) || player.audioHeld) return;
+        pauseAudio(player);
+        player.audioHeld = true;
+        startSync();
+    }
+
+    /** Lets held sound go on, from where the picture is now (unless it is still waiting). */
+    private static void releaseAudio(Player player) {
+        if (!player.audioHeld || player.seeking || player.buffering) return;
+        player.audioHeld = false;
+        if (!needsSync(player)) return;
+        try {
+            int videoPos = player.position();
+            int audioPos = player.audioSeeking ? player.audioRef : player.audio.getCurrentPosition();
+            if (Math.abs(audioPos - videoPos) > SoundSync.NUDGE_START_MS) {
+                seekAudio(player, videoPos + player.audioLatency);
+            } else {
+                // Already there: just start, which avoids another refill. This start doesn't show how
+                // long a seek takes.
+                player.audioTimed = false;
+                player.audioSeekAt = SystemClock.uptimeMillis();
+                player.audioRef = audioPos;
+                player.audioSettled = false;
+                player.driftCount = 0;
+                player.lastAudioPos = -1;
+                player.audioMoveAt = player.audioSeekAt;
+            }
+            player.audio.start();
+            startSync();
+        } catch (Throwable t) {
+            Log.w(TAG, "sound restart failed", t);
+        }
+    }
+
     private static void pauseAudio(Player player) {
+        player.audioHeld = false;
         if (player.audio == null || !player.audioPrepared || !player.audio.isPlaying()) return;
         setAudioSpeed(player, 0); // back to normal speed while it is playing (a paused one could restart)
         player.audio.pause();
@@ -1229,23 +1496,38 @@ public final class InlineVideos {
      * is nudged away with the sound's speed, a really large one fixed with a seek, but never
      * while a sound seek is pending, soon after one, or before the sound has started moving
      * again. Seeking makes the sound player refill and stall, so judging it then would seek
-     * again, and again.
+     * again, and again. While the picture stands still the sound is paused.
      */
     private static void syncAudio(Player player) {
         if (!needsSync(player)) return;
         try {
             long now = SystemClock.uptimeMillis();
+            if (player.seeking) return;
             int videoPos = player.position();
-            boolean videoMoved = videoPos != player.lastSyncVideoPos;
+            int before = player.lastSyncVideoPos;
             player.lastSyncVideoPos = videoPos;
-            if (player.seeking || !videoMoved) return; // a buffering picture isn't drift
+            if (videoPos == before) { // a buffering picture isn't drift
+                if (!player.fewFrames) holdAudio(player);
+                return;
+            }
+            long still = now - player.videoMoveAt;
+            int moved = videoPos - player.videoMovePos;
+            player.videoMoveAt = now;
+            player.videoMovePos = videoPos;
+            if (player.audioHeld) {
+                if (before < 0) return; // nothing to compare with yet
+                if (!player.buffering && SoundSync.fewFrames(moved, still)) player.fewFrames = true;
+                player.buffering = false; // it moves, whatever the player reported
+                releaseAudio(player);
+                return;
+            }
             if (player.audioSeeking && now - player.audioSeekAt < SoundSync.SEEK_PENDING_MAX_MS) return;
             int audioPos = player.audio.getCurrentPosition();
             if (!player.audioSettled) {
-                boolean moved = player.audio.isPlaying() && audioPos - player.audioRef >= SoundSync.SETTLED_ADVANCE_MS;
-                if (!moved && now - player.audioSeekAt < SoundSync.SETTLE_MAX_MS) return;
-                if (moved) {
-                    player.frozenTried = false; // playing again after a seek
+                boolean started = player.audio.isPlaying() && audioPos - player.audioRef >= SoundSync.SETTLED_ADVANCE_MS;
+                if (!started && now - player.audioSeekAt < SoundSync.SETTLE_MAX_MS) return;
+                if (started) player.frozenTried = false; // playing again after a seek
+                if (started && player.audioTimed) {
                     // How long a sound seek takes to come back: later seeks aim that far ahead of
                     // the video, so the sound arrives in step instead of that far behind (which,
                     // on a slow device, would be over the limit again, and again).
@@ -1270,11 +1552,11 @@ public final class InlineVideos {
             }
             player.audioMoveAt = now;
             // A position that doesn't advance like the clock (coarse steps, jumps) can't be
-            // trusted reading by reading: widen the limit and don't nudge.
-            if (player.lastAudioPos >= 0
-                    && Math.abs((audioPos - player.lastAudioPos) - (now - player.lastAudioAt)) > SoundSync.COARSE_MS) {
-                if (!player.audioCoarse) Log.i(TAG, "sound position is coarse; sync widened");
-                player.audioCoarse = true;
+            // trusted reading by reading: widen the limit and don't nudge until it runs evenly again.
+            if (player.lastAudioPos >= 0) {
+                int left = SoundSync.coarseLeft(player.coarseLeft, audioPos - player.lastAudioPos, now - player.lastAudioAt);
+                if (left > 0 && player.coarseLeft == 0) Log.i(TAG, "sound position is coarse; sync widened");
+                player.coarseLeft = left;
             }
             player.lastAudioPos = audioPos;
             player.lastAudioAt = now;
@@ -1293,10 +1575,10 @@ public final class InlineVideos {
                 Log.i(TAG, "sound speed nudge has no effect; off for this video");
             }
             boolean canNudge = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !nudgeFailed
-                    && !player.nudgeOff && !player.audioCoarse && player.audio.isPlaying();
+                    && !player.nudgeOff && player.coarseLeft == 0 && player.audio.isPlaying();
             switch (SoundSync.decide(drift, player.audioNudge, canNudge,
                     now - player.audioSeekAt < SoundSync.COOLDOWN_MS + 2L * player.audioLatency,
-                    player.audioCoarse ? SoundSync.RESEEK_DRIFT_COARSE_MS : SoundSync.RESEEK_DRIFT_MS)) {
+                    player.coarseLeft > 0 ? SoundSync.RESEEK_DRIFT_COARSE_MS : SoundSync.RESEEK_DRIFT_MS)) {
                 case SoundSync.RESEEK:
                     Log.i(TAG, "sound re-seek: sound " + audioPos + " ms, video " + videoPos + " ms, drift "
                             + drift + " ms (median of " + player.driftCount + ")");
@@ -1453,6 +1735,21 @@ public final class InlineVideos {
         if (owner == null) return;
         owner.controls.refresh();
         owner.progress.update();
+    }
+
+    /**
+     * [span] was hidden (taken out of the text, its overlays removed): its player goes, and
+     * showing it again starts afresh (autoplay setting), from its still frame.
+     */
+    static void hidden(VideoSpan span) {
+        try {
+            Player player = PLAYERS.get(span);
+            if (player != null) release(player);
+            span.resume = null;
+            span.snapshot = null;
+        } catch (Throwable t) {
+            Log.w(TAG, "video hide failed", t);
+        }
     }
 
     // ---- taps -------------------------------------------------------------------------
@@ -1625,24 +1922,45 @@ public final class InlineVideos {
                 : String.format(Locale.US, "%02d:%02d", s / 60, s % 60);
     }
 
+    /** One of rif's strings by name, or [fallback]. */
+    private static String rifText(Context ctx, String name, String fallback) {
+        int id = rifResource(ctx, name, "string");
+        return id == 0 ? fallback : ctx.getString(id);
+    }
+
+    /** One of rif's icons by name, in white; null if absent. */
+    static Drawable whiteIcon(Context ctx, String name) {
+        int id = rifResource(ctx, name, "drawable");
+        if (id == 0) return null;
+        try {
+            Drawable d = ctx.getDrawable(id).mutate();
+            d.setTint(0xFFFFFFFF);
+            return d;
+        } catch (Throwable t) {
+            Log.w(TAG, "icon " + name + " failed", t);
+            return null;
+        }
+    }
+
+    /** The up arrow of the hide button, on videos and images. */
+    static Drawable hideIcon(Context ctx) {
+        return whiteIcon(ctx, "ic_expand_less_white_18dp");
+    }
+
+    /** Lays [v] out at [box] (left, top, right, bottom) in its parent. */
+    private static void place(View v, int[] box) {
+        v.measure(View.MeasureSpec.makeMeasureSpec(box[2] - box[0], View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(box[3] - box[1], View.MeasureSpec.EXACTLY));
+        v.layout(box[0], box[1], box[2], box[3]);
+    }
+
     /**
-     * Media controls over a video, built like rif's own video player (ExoPlayer's
-     * PlayerControlView with rif's layout, icons and colors): a bar along the bottom with
-     * play/pause and sound buttons, then position, seek bar, duration, and full screen
-     * (where rif's player has settings). While hidden it's GONE, so touches reach the
-     * TextView; shown, a tap on the video outside the bar hides it. Hides itself after a
-     * few seconds of playback without interaction.
+     * Media controls over a video, in one of two looks. While hidden they're GONE, so touches reach
+     * the TextView; shown, a tap on the video beside the buttons hides them (no time-out).
      */
-    private static final class Controls extends FrameLayout {
-        private final Overlay overlay;
+    private abstract static class Controls extends FrameLayout {
+        final Overlay overlay;
         boolean shown;
-        private final ImageButton playPause;
-        private final ImageButton sound;
-        private final ImageButton repeat;
-        private final TextView position;
-        private final TextView duration;
-        private final TimeBar timeBar;
-        private final int playIcon, pauseIcon, soundOnIcon, soundOffIcon, repeatOnIcon, repeatOffIcon;
         private int lastPosition = -1;
         private int stalledTicks;
         private final Runnable tick = new Runnable() {
@@ -1677,7 +1995,90 @@ public final class InlineVideos {
             super(ctx);
             this.overlay = overlay;
             setVisibility(GONE);
-            setOnClickListener(v -> hide()); // a tap on the video outside the bar
+            setOnClickListener(v -> hide()); // a tap on the video beside the buttons
+        }
+
+        /** Updates buttons, times and the seek bar from the player. */
+        abstract void refresh();
+
+        /** Drops a seek being dragged, without seeking. */
+        abstract void endDrag();
+
+        /** Shown until the video is tapped again (no time-out), as in rif's player. */
+        void show() {
+            shown = true;
+            setVisibility(VISIBLE);
+            stalledTicks = 0;
+            lastPosition = -1;
+            refresh();
+            removeCallbacks(tick);
+            post(tick);
+            updateContainer();
+            overlay.progress.update(); // classic: hides, its bar has a seek bar; new: the seek bar
+            overlay.refreshButtons();
+            MediaToggle.controlsChanged(overlay.textView.get());
+        }
+
+        void hide() {
+            shown = false;
+            overlay.strip.setVisibility(GONE);
+            endDrag();
+            removeCallbacks(tick);
+            setVisibility(GONE);
+            updateContainer();
+            overlay.progress.update();
+            overlay.refreshButtons();
+            MediaToggle.controlsChanged(overlay.textView.get());
+        }
+
+        /**
+         * rif's body frame (TextSelectionDelayFrameLayout) holds each touch back from its
+         * children until it moves or a delay passes (to delay text selection), and lets the
+         * list scroll meanwhile, so a drag on the seek bar would scroll the thread and reach
+         * the bar late. Disabled, it passes touches straight through; so it's disabled while
+         * any video in it shows its controls.
+         */
+        private void updateContainer() {
+            ViewParent parent = overlay.box.getParent();
+            if (!(parent instanceof ViewGroup)) return;
+            ViewGroup container = (ViewGroup) parent;
+            boolean anyShown = false;
+            for (int i = 0; i < container.getChildCount(); i++) {
+                View child = container.getChildAt(i);
+                if (child instanceof FrameLayout && ((FrameLayout) child).getChildCount() >= 2
+                        && ((FrameLayout) child).getChildAt(1) instanceof Controls) {
+                    anyShown |= ((Controls) ((FrameLayout) child).getChildAt(1)).shown;
+                }
+            }
+            container.setEnabled(!anyShown);
+        }
+
+        /** Seeks to [fraction] of the video. */
+        void seekTo(float fraction) {
+            Player player = PLAYERS.get(overlay.span);
+            if (player != null) seek(player, Math.round(fraction * player.duration()));
+            refresh();
+        }
+    }
+
+    /**
+     * The controls of "New player controls" off, built like rif's own video player (ExoPlayer's
+     * PlayerControlView with rif's layout, icons and colors): a bar along the bottom with
+     * play/pause and sound buttons, then position, seek bar, duration, and full screen
+     * (where rif's player has settings). The hide button is MediaToggle's, as on images.
+     */
+    private static final class ClassicControls extends Controls {
+        final LinearLayout bar;
+        private final ImageButton playPause;
+        private final ImageButton sound;
+        private final ImageButton repeat;
+        private final TextView position;
+        private final TextView duration;
+        private final TimeBar timeBar;
+        private final int playIcon, pauseIcon, soundOnIcon, soundOffIcon, repeatOnIcon, repeatOffIcon;
+
+        ClassicControls(Context ctx, Overlay overlay) {
+            super(ctx, overlay);
 
             playIcon = rifResource(ctx, "exo_controls_play", "drawable");
             repeatOnIcon = rifResource(ctx, "exo_controls_repeat_all", "drawable");
@@ -1686,7 +2087,10 @@ public final class InlineVideos {
             soundOnIcon = rifResource(ctx, "ic_volume_up_white_32dp", "drawable");
             soundOffIcon = rifResource(ctx, "ic_volume_off_white_32dp", "drawable");
 
-            LinearLayout bar = new LinearLayout(ctx);
+            bar = new LinearLayout(ctx);
+            bar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (t != ot) MediaToggle.controlsChanged(overlay.textView.get());
+            });
             bar.setOrientation(LinearLayout.VERTICAL);
             bar.setBackgroundColor(rifColor(ctx, "exoplayer_playback_controls_background", 0xCC000000));
             bar.setPadding(0, Math.round(dp(8)), 0, Math.round(dp(4)));
@@ -1822,55 +2226,16 @@ public final class InlineVideos {
             return t;
         }
 
-        /** Shown until the video is tapped again (no time-out), as in rif's player. */
-        void show() {
-            shown = true;
-            setVisibility(VISIBLE);
-            stalledTicks = 0;
-            lastPosition = -1;
-            refresh();
-            removeCallbacks(tick);
-            post(tick);
-            updateContainer();
-            overlay.progress.update(); // hides: the controls have their own seek bar
-        }
-
-        void hide() {
-            shown = false;
+        @Override
+        void endDrag() {
             timeBar.dragging = false;
-            removeCallbacks(tick);
-            setVisibility(GONE);
-            updateContainer();
-            overlay.progress.update();
         }
 
         void interacted() {
             refresh();
         }
 
-        /**
-         * rif's body frame (TextSelectionDelayFrameLayout) holds each touch back from its
-         * children until it moves or a delay passes (to delay text selection), and lets the
-         * list scroll meanwhile, so a drag on the seek bar would scroll the thread and reach
-         * the bar late. Disabled, it passes touches straight through; so it's disabled while
-         * any video in it shows its controls.
-         */
-        private void updateContainer() {
-            ViewParent parent = overlay.box.getParent();
-            if (!(parent instanceof ViewGroup)) return;
-            ViewGroup container = (ViewGroup) parent;
-            boolean anyShown = false;
-            for (int i = 0; i < container.getChildCount(); i++) {
-                View child = container.getChildAt(i);
-                if (child instanceof FrameLayout && ((FrameLayout) child).getChildCount() >= 2
-                        && ((FrameLayout) child).getChildAt(1) instanceof Controls) {
-                    anyShown |= ((Controls) ((FrameLayout) child).getChildAt(1)).shown;
-                }
-            }
-            container.setEnabled(!anyShown);
-        }
-
-        /** Updates buttons, times and the seek bar from the player. */
+        @Override
         void refresh() {
             if (!shown) return;
             Player player = PLAYERS.get(overlay.span);
@@ -1892,30 +2257,370 @@ public final class InlineVideos {
             if (!timeBar.dragging) timeBar.fraction = total > 0 ? Math.min(1f, at / (float) total) : 0f;
             timeBar.invalidate();
         }
+    }
 
-        /** Seeks to [fraction] of the video. */
-        void seekTo(float fraction) {
-            Player player = PLAYERS.get(overlay.span);
-            if (player != null) seek(player, Math.round(fraction * player.duration()));
+    /**
+     * The controls of "New player controls" (I-73), after the YouTube app: round buttons over the
+     * video, placed by {@link PlayerLayout}. The seek bar is the progress line at the bottom edge,
+     * which gets a dot; dragging anywhere along it moves the position by the distance dragged. The
+     * hide button is the overlay's (see Overlay.hide).
+     */
+    private static final class NewControls extends Controls {
+        private final View[] views = new View[PlayerLayout.COUNT];
+        private final PlayerViews.RoundButton playPause, fullscreen, repeat, sound, share, copy;
+        private final PlayerViews.TimePill pill;
+        private final Drawable playIcon, pauseIcon, replayIcon, soundOnIcon, soundOffIcon, repeatOnIcon, repeatOffIcon;
+        private final int slop;
+        private final float density;
+        private PlayerLayout layout;
+        // The touch beside the buttons' visible circles: a tap, or a drag along the seek bar.
+        private float downX, downY, startFraction;
+        private int pressed = -1;
+        private boolean seekable, moved, dragging;
+
+        NewControls(Context ctx, Overlay overlay) {
+            super(ctx, overlay);
+            density = ctx.getResources().getDisplayMetrics().density;
+            slop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+            playIcon = whiteIcon(ctx, "exo_controls_play");
+            pauseIcon = whiteIcon(ctx, "exo_controls_pause");
+            replayIcon = new PlayerViews.ReplayIcon();
+            soundOnIcon = whiteIcon(ctx, "ic_volume_up_white_32dp");
+            soundOffIcon = whiteIcon(ctx, "ic_volume_off_white_32dp");
+            repeatOnIcon = whiteIcon(ctx, "exo_controls_repeat_all");
+            repeatOffIcon = whiteIcon(ctx, "exo_controls_repeat_off");
+
+            playPause = button(PlayerLayout.PLAY, 0.63f);
+            playPause.setOnClickListener(v -> {
+                Player player = PLAYERS.get(overlay.span);
+                if (player == null) play(overlay, true);
+                else setPaused(player, !player.paused); // after the end: starts over
+                refresh();
+            });
+            fullscreen = button(PlayerLayout.FULLSCREEN, 0.72f);
+            fullscreen.setIcon(whiteIcon(ctx, "exo_ic_fullscreen_enter"),
+                    rifText(ctx, "exo_controls_fullscreen_enter_description", "Full screen"));
+            fullscreen.setOnClickListener(v -> {
+                hide();
+                openFullscreen(overlay);
+            });
+            repeat = button(PlayerLayout.LOOP, 0.72f);
+            repeat.setOnClickListener(v -> {
+                Player player = PLAYERS.get(overlay.span);
+                if (player != null) setLooping(player, !player.looping);
+                refresh();
+            });
+            sound = button(PlayerLayout.MUTE, 0.65f);
+            sound.setOnClickListener(v -> {
+                Player player = PLAYERS.get(overlay.span);
+                if (player != null) setMuted(player, !player.muted);
+                refresh();
+            });
+            if (!overlay.span.video.hasSound()) {
+                sound.setEnabled(false);
+                sound.setAlpha(0.35f);
+            }
+            share = button(PlayerLayout.SHARE, 0.65f);
+            share.setIcon(whiteIcon(ctx, "ic_share_white_24dp"), rifText(ctx, "Share", "Share"));
+            share.setOnClickListener(v -> linkAction(true));
+            copy = button(PlayerLayout.COPY, 0.65f);
+            copy.setIcon(whiteIcon(ctx, "ic_content_copy_white_24dp"), rifText(ctx, "copy_url", "Copy URL"));
+            copy.setOnClickListener(v -> linkAction(false));
+            pill = new PlayerViews.TimePill(ctx);
+            views[PlayerLayout.TIME] = pill;
+            addView(pill, new LayoutParams(0, 0));
+            views[PlayerLayout.HIDE] = overlay.hide;
+        }
+
+        private PlayerViews.RoundButton button(int element, float iconScale) {
+            PlayerViews.RoundButton b = new PlayerViews.RoundButton(getContext(), iconScale);
+            views[element] = b;
+            addView(b, new LayoutParams(0, 0));
+            return b;
+        }
+
+        /** SHARE or COPY of rif's link popup, on the video's link. */
+        private void linkAction(boolean send) {
+            try {
+                TextView tv = overlay.textView.get();
+                if (tv == null) return;
+                String url = overlay.span.link.getURL();
+                if (send) MediaToggle.share(tv.getContext(), url);
+                else MediaToggle.copy(tv.getContext(), url);
+            } catch (Throwable t) {
+                Log.w(TAG, "video link action failed", t);
+            }
+        }
+
+        /** Puts the buttons where they fit the video's size; those that don't fit are hidden. */
+        void arrange() {
+            if (getWidth() <= 0 || getHeight() <= 0) return;
+            layout = overlay.layout(getWidth(), getHeight());
+            for (int i = 0; i < PlayerLayout.COUNT; i++) {
+                View v = views[i];
+                if (v == null || i == PlayerLayout.HIDE) continue; // hide: the overlay places it
+                int[] box = layout.boxes[i];
+                if (box != null) place(v, box);
+                int visibility = box != null ? VISIBLE : INVISIBLE;
+                if (v.getVisibility() != visibility) v.setVisibility(visibility);
+            }
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            arrange();
             refresh();
+        }
+
+        @Override
+        void show() {
+            unclip();
+            super.show();
+            overlay.strip.show();
+        }
+
+        /** Lets the seek bar's dot stick out below the video, also at the bottom of a body. */
+        private void unclip() {
+            View v = overlay.box;
+            for (int i = 0; i < 5; i++) {
+                ViewParent parent = v.getParent();
+                if (!(parent instanceof ViewGroup) || MediaToggle.isRecycler(parent)) break;
+                ViewGroup g = (ViewGroup) parent;
+                g.setClipChildren(false);
+                g.setClipToPadding(false);
+                v = g;
+            }
+        }
+
+        @Override
+        void refresh() {
+            if (!shown) return;
+            Context ctx = getContext();
+            Player player = PLAYERS.get(overlay.span);
+            boolean playing = player != null && !player.paused;
+            boolean ended = player != null && player.ended;
+            if (playing) {
+                playPause.setIcon(pauseIcon, rifText(ctx, "exo_controls_pause_description", "Pause"));
+            } else if (ended) {
+                playPause.setIcon(replayIcon, "Replay");
+            } else {
+                playPause.setIcon(playIcon, rifText(ctx, "exo_controls_play_description", "Play"));
+            }
+            boolean muted = player == null || player.muted;
+            sound.setIcon(muted ? soundOffIcon : soundOnIcon, muted
+                    ? rifText(ctx, "exo_controls_audio_off_description", "Sound off")
+                    : rifText(ctx, "exo_controls_audio_on_description", "Sound on"));
+            boolean looping = player == null || player.looping;
+            repeat.setIcon(looping ? repeatOnIcon : repeatOffIcon, looping
+                    ? rifText(ctx, "exo_controls_repeat_all_description", "Loop on")
+                    : rifText(ctx, "exo_controls_repeat_off_description", "Loop off"));
+
+            int total = player == null ? 0 : player.duration();
+            if (total > 0) {
+                String length = PlayerLayout.clock(total);
+                int current = pill.widthFor(length), full = pill.widthFor(length + " / " + length);
+                if (current != overlay.pillCurrent || full != overlay.pillFull) {
+                    overlay.pillCurrent = current;
+                    overlay.pillFull = full;
+                    arrange();
+                }
+                int at = dragging ? Math.round(overlay.progress.drag * total) : player.position();
+                String position = PlayerLayout.clock(at);
+                pill.setText(layout != null && layout.time == PlayerLayout.TIME_FULL
+                        ? position + " / " + length : position);
+            } else {
+                pill.setText("");
+                if (pill.getVisibility() != INVISIBLE) pill.setVisibility(INVISIBLE);
+            }
+            if (total > 0 && layout != null && layout.boxes[PlayerLayout.TIME] != null
+                    && pill.getVisibility() != VISIBLE) pill.setVisibility(VISIBLE);
+            overlay.progress.update();
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: {
+                    downX = e.getX();
+                    downY = e.getY();
+                    moved = false;
+                    dragging = false;
+                    Player player = PLAYERS.get(overlay.span);
+                    int total = player == null ? 0 : player.duration();
+                    boolean zone = PlayerLayout.inSeekZone(downY, getHeight(), density);
+                    seekable = zone && total > 0;
+                    if (seekable) {
+                        startFraction = Math.min(1f, player.position() / (float) total);
+                        // Ours until it proves vertical: no list or pager takes a horizontal drag.
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    pressed = layout == null ? -1 : layout.nearest(downX, downY);
+                    // A tap on the bar itself is never a button's.
+                    if (downY >= getHeight() - 4 * density) pressed = -1;
+                    if (pressed >= 0 && (views[pressed] == null || views[pressed].getVisibility() != VISIBLE)) {
+                        pressed = -1;
+                    }
+                    if (pressed >= 0) views[pressed].setPressed(views[pressed].isEnabled());
+                    return true;
+                }
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = e.getX() - downX, dy = e.getY() - downY;
+                    if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
+                        moved = true;
+                        release();
+                        if (seekable) {
+                            if (Math.abs(dx) >= Math.abs(dy)) dragging = true;
+                            else getParent().requestDisallowInterceptTouchEvent(false); // the list's
+                        }
+                    }
+                    if (dragging) {
+                        overlay.progress.drag = PlayerLayout.seek(startFraction, dx, getWidth());
+                        refresh();
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP: {
+                    if (dragging) {
+                        float to = PlayerLayout.seek(startFraction, e.getX() - downX, getWidth());
+                        endDrag();
+                        seekTo(to);
+                    } else if (!moved) {
+                        int button = pressed;
+                        release();
+                        if (button < 0) performClick(); // hides
+                        else if (views[button].isEnabled()) views[button].performClick();
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_CANCEL:
+                    release();
+                    endDrag();
+                    refresh();
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        private void release() {
+            if (pressed >= 0) views[pressed].setPressed(false);
+            pressed = -1;
+        }
+
+        @Override
+        void endDrag() {
+            dragging = false;
+            if (overlay.progress.drag >= 0) {
+                overlay.progress.drag = -1;
+                overlay.progress.update();
+            }
+        }
+    }
+
+    /**
+     * The strip just below a video whose new controls show: a drag there seeks and a tap hides the
+     * controls, as on the seek bar, instead of reaching the text (which selects the comment). It's a
+     * sibling of the video's box, since views don't get touches outside their parent, and lies under
+     * all boxes, so a video right below keeps its touches. Where the body ends sooner than the strip,
+     * the rest comes from the row (touchBelow).
+     */
+    private static final class SeekStrip extends View {
+        private static final float HEIGHT_DP = 14;
+        private final Overlay overlay;
+
+        SeekStrip(Context ctx, Overlay overlay) {
+            super(ctx);
+            this.overlay = overlay;
+            setVisibility(GONE);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        void show() {
+            TextView tv = overlay.textView.get();
+            ViewParent parent = overlay.box.getParent();
+            if (tv == null || !(parent instanceof FrameLayout) || tv.getParent() != parent) return;
+            FrameLayout container = (FrameLayout) parent;
+            if (getParent() == null) {
+                container.addView(this, container.indexOfChild(tv) + 1, new FrameLayout.LayoutParams(
+                        1, Math.round(dp(HEIGHT_DP)), Gravity.TOP | Gravity.START));
+            }
+            setVisibility(VISIBLE);
+            follow();
+            MediaToggle.delegateRow(tv);
+        }
+
+        /** Whether screen [rawX], [rawY] is on it, also where its parent ends sooner. */
+        boolean holds(float rawX, float rawY) {
+            if (getVisibility() != VISIBLE || getParent() == null) return false;
+            int[] loc = new int[2];
+            getLocationOnScreen(loc);
+            return rawX >= loc[0] && rawX < loc[0] + getWidth()
+                    && rawY >= loc[1] && rawY < loc[1] + getHeight();
+        }
+
+        /** Hands over a touch another view got. */
+        void forward(MotionEvent e) {
+            int[] loc = new int[2];
+            getLocationOnScreen(loc);
+            MotionEvent own = MotionEvent.obtain(e);
+            own.setLocation(e.getRawX() - loc[0], e.getRawY() - loc[1]);
+            onTouchEvent(own);
+            own.recycle();
+        }
+
+        /** Keeps it at the bottom edge of the video. */
+        void follow() {
+            if (getParent() == null) return;
+            ViewGroup.LayoutParams box = overlay.box.getLayoutParams(), lp = getLayoutParams();
+            setTranslationX(overlay.box.getTranslationX());
+            setTranslationY(overlay.box.getTranslationY() + box.height);
+            if (lp.width != box.width) {
+                lp.width = box.width;
+                setLayoutParams(lp);
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            // The buttons of an image right below come first.
+            TextView tv = overlay.textView.get();
+            if (tv != null && MediaToggle.hostTouch(this, e, tv)) return true;
+            if (e.getActionMasked() == MotionEvent.ACTION_UP) MediaToggle.otherMediaTapped(overlay.span);
+            int height = overlay.box.getHeight();
+            e.offsetLocation(0, height);
+            try {
+                return overlay.controls.onTouchEvent(e);
+            } finally {
+                e.offsetLocation(0, -height);
+            }
         }
     }
 
     private static final float PROGRESS_DP = 3;
+    // Radius of the seek bar's dot, and while it's dragged.
+    private static final float DOT_DP = 6;
+    private static final float DOT_DRAGGED_DP = 8;
     private static final long PROGRESS_TICK_MS = 80;
 
     /**
      * The thin progress line over the bottom edge of a video (YouTube mobile's minimal seek
-     * bar): grey track, white played part, no scrubber, not touchable. Shown once the video
-     * has played and while its controls are hidden (they have their own seek bar); frozen
-     * while paused. It ticks on its own only while shown and playing, and stops itself
-     * when the player is released, paused or ended, the controls come up, or the view detaches.
+     * bar): grey track, white played part, not touchable itself. While the controls are hidden
+     * it's shown once the video has played, if "Video progress bar" is on, frozen while paused.
+     * While the new controls show it is their seek bar, with a dot (NewControls takes the
+     * touches); the classic bar has its own, so the line goes. It never moves. It ticks on its
+     * own only while shown and playing.
      */
     private static final class ProgressLine extends View {
         private final Overlay overlay;
         private final Paint track = new Paint();
         private final Paint played = new Paint();
+        private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        // A faint edge around the dot: the part below the video is white on white in light themes.
+        private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float fraction;
+        private float dotRadius; // px; 0: none
+        /** Where a seek being dragged points (0-1), or -1. */
+        float drag = -1;
         private boolean ticking;
         private final Runnable tick = new Runnable() {
             @Override
@@ -1934,6 +2639,8 @@ public final class InlineVideos {
             this.overlay = overlay;
             track.setColor(0x80808080);
             played.setColor(0xFFFFFFFF);
+            dot.setColor(0xFFFFFFFF);
+            rim.setColor(0x40000000);
             setVisibility(GONE);
             setClickable(false); // taps fall through to the text (play / show the controls)
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -1942,21 +2649,25 @@ public final class InlineVideos {
         /** Re-evaluates whether to show, what to show, and whether to keep ticking. */
         void update() {
             Player player = PLAYERS.get(overlay.span);
-            boolean show = player != null && player.owner == overlay && player.prepared && player.played
-                    && !overlay.controls.shown && Settings.videoProgressBar();
-            int total = show ? player.duration() : 0;
-            if (total <= 0) {
+            boolean seekBar = overlay.controls instanceof NewControls && overlay.controls.shown;
+            boolean show = seekBar || player != null && player.owner == overlay && player.prepared
+                    && player.played && !overlay.controls.shown && Settings.videoProgressBar();
+            int total = show && player != null ? player.duration() : 0;
+            if (total <= 0 && !seekBar) {
                 stopTicking();
                 if (getVisibility() != GONE) setVisibility(GONE);
                 return;
             }
-            float f = Math.max(0f, Math.min(1f, player.position() / (float) total));
+            float f = total <= 0 ? 0f : drag >= 0 ? drag
+                    : Math.max(0f, Math.min(1f, player.position() / (float) total));
+            float r = seekBar && total > 0 ? dp(drag >= 0 ? DOT_DRAGGED_DP : DOT_DP) : 0f;
             if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
-            if (f != fraction) {
+            if (f != fraction || r != dotRadius) {
                 fraction = f;
+                dotRadius = r;
                 invalidate();
             }
-            boolean run = !player.paused && !player.ended && isAttachedToWindow();
+            boolean run = total > 0 && !player.paused && !player.ended && isAttachedToWindow();
             if (run && !ticking) {
                 ticking = true;
                 postDelayed(tick, PROGRESS_TICK_MS);
@@ -1988,18 +2699,23 @@ public final class InlineVideos {
             int w = getWidth(), h = getHeight();
             canvas.drawRect(0, 0, w, h, track);
             canvas.drawRect(0, 0, w * fraction, h, played);
+            if (dotRadius <= 0) return;
+            // Below the video it may stick out, but not past its sides.
+            float x = Math.max(dotRadius, Math.min(w - dotRadius, w * fraction));
+            canvas.drawCircle(x, h / 2f, dotRadius + dp(1), rim);
+            canvas.drawCircle(x, h / 2f, dotRadius, dot);
         }
     }
 
     /** ExoPlayer's DefaultTimeBar look (rif doesn't restyle it), with tap/drag-to-seek. */
     private static final class TimeBar extends View {
-        private final Controls controls;
+        private final ClassicControls controls;
         private final Paint played = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint unplayed = new Paint(Paint.ANTI_ALIAS_FLAG);
         float fraction;
         boolean dragging;
 
-        TimeBar(Context ctx, Controls controls) {
+        TimeBar(Context ctx, ClassicControls controls) {
             super(ctx);
             this.controls = controls;
             played.setColor(0xFFFFFFFF);

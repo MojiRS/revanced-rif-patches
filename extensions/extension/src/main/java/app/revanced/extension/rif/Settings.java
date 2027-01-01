@@ -27,13 +27,24 @@ public final class Settings {
     public static final String KEY_INLINE_VIDEOS_AUTOPLAY = "INLINE_VIDEOS_AUTOPLAY";
     public static final String KEY_INLINE_IMAGES_HIDE_URL = "INLINE_IMAGES_HIDE_URL";
     public static final String KEY_INLINE_VIDEOS_HIDE_URL = "INLINE_VIDEOS_HIDE_URL";
+    public static final String KEY_INLINE_POLLS_HIDE_URL = "INLINE_POLLS_HIDE_URL";
     public static final String KEY_INLINE_VIDEOS_PROGRESS_BAR = "INLINE_VIDEOS_PROGRESS_BAR";
+    public static final String KEY_INLINE_VIDEOS_NEW_CONTROLS = "INLINE_VIDEOS_NEW_CONTROLS";
+    public static final String KEY_INLINE_MEDIA_TAP_EXPAND = "INLINE_MEDIA_TAP_EXPAND";
+    public static final String KEY_INLINE_MEDIA_BUTTONS = "INLINE_MEDIA_BUTTONS";
+    public static final String KEY_INLINE_MEDIA_BUTTONS_NO_SMALL = "INLINE_MEDIA_BUTTONS_NO_SMALL";
     public static final String KEY_INLINE_TABLES = "INLINE_TABLES";
+    public static final String KEY_INLINE_TABLES_SCROLL = "INLINE_TABLES_SCROLL";
     public static final String KEY_YOUTUBE_CAPTIONS_LANDSCAPE = "YOUTUBE_CAPTIONS_LANDSCAPE";
     public static final String KEY_YOUTUBE_CAPTIONS_VERTICAL = "YOUTUBE_CAPTIONS_VERTICAL";
     public static final String KEY_YOUTUBE_CAPTIONS_SHORTS = "YOUTUBE_CAPTIONS_SHORTS";
     public static final String KEY_HIDE_BLOCKED_DISTINGUISHED = "HIDE_BLOCKED_DISTINGUISHED";
     public static final String KEY_RANDNSFW_SIDEBAR = "RANDNSFW_SIDEBAR";
+    public static final String KEY_API_MAIL_CHECK_MINUTES = "API_MAIL_CHECK_MINUTES";
+    public static final String KEY_API_SKIP_DUPLICATES = "API_SKIP_DUPLICATES";
+    public static final String KEY_API_LINK_FEED_ON_DEMAND = "API_LINK_FEED_ON_DEMAND";
+    public static final String KEY_API_SUBSCRIPTIONS_HOURLY = "API_SUBSCRIPTIONS_HOURLY";
+    public static final String KEY_API_SUBREDDIT_INFO_30MIN = "API_SUBREDDIT_INFO_30MIN";
 
     // Not a setting: set once the 1.10.1 videos-follow-images migration has run (see migrate()).
     private static final String KEY_MIGRATED_VIDEOS_FROM_IMAGES = "MIGRATED_INLINE_VIDEOS_FROM_IMAGES";
@@ -176,9 +187,54 @@ public final class Settings {
         return !inlineTablesOnly() && get(KEY_INLINE_VIDEOS, true);
     }
 
+    /**
+     * "Tap media links to show them inline" (I-73), off by default: with images or videos off, a tap on
+     * a link of the kind that's off loads it inline. Ours only: off in tables-only mode.
+     */
+    public static boolean inlineMediaTapExpand() {
+        return !inlineTablesOnly() && get(KEY_INLINE_MEDIA_TAP_EXPAND, false);
+    }
+
+    /** Tap-to-expand is on and has something to do (images or videos is off). */
+    public static boolean tapExpandActive() {
+        return inlineMediaTapExpand() && !(inlineImages() && inlineVideos());
+    }
+
+    // "Inline media buttons" (I-73).
+    static final int BUTTONS_OFF = 0;
+    static final int BUTTONS_TAP = 1;
+    static final int BUTTONS_SELECTED = 2;
+
+    /** "Inline media buttons": a BUTTONS_* value, "Tap media" by default. Ours only: off in tables-only mode. */
+    static int inlineMediaButtons() {
+        if (inlineTablesOnly()) return BUTTONS_OFF;
+        try {
+            SharedPreferences p = prefs();
+            return mediaButtons(p == null ? null : p.getString(KEY_INLINE_MEDIA_BUTTONS, null));
+        } catch (Throwable t) {
+            return BUTTONS_TAP;
+        }
+    }
+
+    /** The BUTTONS_* value for the list setting's stored text (anything unknown is the default). */
+    static int mediaButtons(String stored) {
+        if ("off".equals(stored)) return BUTTONS_OFF;
+        return "selected".equals(stored) ? BUTTONS_SELECTED : BUTTONS_TAP;
+    }
+
+    /** "No buttons on small media": none under ~64 dp wide or high. On by default. */
+    public static boolean noButtonsOnSmallMedia() {
+        return get(KEY_INLINE_MEDIA_BUTTONS_NO_SMALL, true);
+    }
+
     /** Markdown tables drawn inline (on by default; independent of "Inline images"). */
     public static boolean inlineTables() {
         return get(KEY_INLINE_TABLES, true);
+    }
+
+    /** Wide inline tables scroll sideways at their natural width; off, they shrink to fit (I-42, I-68). */
+    public static boolean inlineTablesScroll() {
+        return get(KEY_INLINE_TABLES_SCROLL, true);
     }
 
     public static boolean autoplayInlineVideos() {
@@ -195,9 +251,19 @@ public final class Settings {
         return get(KEY_INLINE_VIDEOS_HIDE_URL, true);
     }
 
+    /** A poll post's "View Poll" link is hidden while its poll block shows; off: it reads "View Poll in Browser". */
+    public static boolean hidePollLinks() {
+        return get(KEY_INLINE_POLLS_HIDE_URL, true);
+    }
+
     /** Thin progress line over the bottom edge of a started inline video while its controls are hidden. */
     public static boolean videoProgressBar() {
         return get(KEY_INLINE_VIDEOS_PROGRESS_BAR, true);
+    }
+
+    /** "New player controls": round buttons over inline videos; off: a bar like rif's player's. */
+    public static boolean newPlayerControls() {
+        return get(KEY_INLINE_VIDEOS_NEW_CONTROLS, true);
     }
 
     /** Captions on by default: landscape videos (also when the shape is unknown). Off unless turned on. */
@@ -225,9 +291,53 @@ public final class Settings {
         return get(KEY_RANDNSFW_SIDEBAR, false);
     }
 
-    /** Long press on an inline image, video or table selects its comment. Off when all three are off (its UI dependency). */
+    /** Minutes between in-app mail checks: 5, 15, 30 or 60 (a list setting stored as text; anything else is 15). */
+    public static int apiMailCheckMinutes() {
+        try {
+            SharedPreferences p = prefs();
+            return ApiThrottle.mailMinutes(p == null ? null : p.getString(KEY_API_MAIL_CHECK_MINUTES, null));
+        } catch (Throwable t) {
+            return ApiThrottle.MAIL_DEFAULT_MINUTES;
+        }
+    }
+
+    /** Start a subscription sync at most once an hour per account (after the first one in the process). Off by default. */
+    public static boolean apiSubscriptionsHourly() {
+        return get(KEY_API_SUBSCRIPTIONS_HOURLY, false);
+    }
+
+    /** Reload a subreddit's about info at most every 30 minutes. On by default. */
+    public static boolean apiSubredditInfo30Min() {
+        return get(KEY_API_SUBREDDIT_INFO_30MIN, true);
+    }
+
+    /** A post opened from a link doesn't preload its subreddit's feed; the Up arrow loads it. On by default. */
+    public static boolean apiLinkFeedOnDemand() {
+        return get(KEY_API_LINK_FEED_ON_DEMAND, true);
+    }
+
+    /** rif's own "Dual pane" setting (default from rif's resource): then the feed beside the post is visible, so it must load. */
+    static boolean dualPaneSetting(Context ctx) {
+        try {
+            SharedPreferences p = prefs();
+            if (p == null || ctx == null) return false;
+            boolean def = false;
+            int id = ctx.getResources().getIdentifier("pref_dualpane_default", "bool", ctx.getPackageName());
+            if (id != 0) def = ctx.getResources().getBoolean(id);
+            return p.getBoolean("DUALPANE_2", def);
+        } catch (Throwable t) {
+            return true; // unknown: keep rif's behaviour
+        }
+    }
+
+    /** "Skip duplicate requests": no token refresh + retry on a permanent block page, one profile load, cached galleries. On by default. */
+    public static boolean apiSkipDuplicates() {
+        return get(KEY_API_SKIP_DUPLICATES, true);
+    }
+
+    /** Long press on an inline image, video or table selects its comment. Off when nothing inline can show (its UI dependency). */
     public static boolean longPressImageSelectsComment() {
-        return (inlineImages() || inlineVideos() || inlineTables()) && get(KEY_INLINE_IMAGES_LONG_PRESS_SELECT, true);
+        return (inlineImages() || inlineVideos() || inlineTables() || tapExpandActive()) && get(KEY_INLINE_IMAGES_LONG_PRESS_SELECT, true);
     }
 
     /** Hold time (ms) for a long press on an inline image (a slider, 100-1000). */

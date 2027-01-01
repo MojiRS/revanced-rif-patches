@@ -133,6 +133,34 @@ public class ImageHostingTest {
         }
     }
 
+    // I-85: a body image failed, so the post never went out: the next Send uses the same upload.
+    @Test
+    public void aSendThatNeverWentOutKeepsItsUpload() {
+        ImageHosting.forgetAssets();
+        String video = "https://reddit-uploaded-video.s3-accelerate.amazonaws.com/unsent1";
+        String poster = "https://reddit-uploaded-media.s3-accelerate.amazonaws.com/pst9";
+        ImageHosting.rememberAsset("unsent1", video, "video/mp4", poster);
+        Object task = new Object();
+        ImageHosting.fixParams(form(video), task);
+        ImageHosting.notSent(task);
+        Object next = new Object();
+        c<String, String>[] out = ImageHosting.fixParams(form(video), next);
+        assertEquals(video, value(out, "url"));
+        assertEquals("video", value(out, "kind"));
+        // rif asked again: the first parameters went out, so the upload may be used.
+        ImageHosting.fixParams(form(video), next);
+        ImageHosting.notSent(next);
+        try {
+            ImageHosting.fixParams(form(video), new Object());
+            org.junit.Assert.fail("an upload that may be in a post already");
+        } catch (ImageHosting.SubmitRefused expected) {
+            // fine
+        }
+        ImageHosting.notSent(new Object()); // a post without an upload of ours
+        ImageHosting.notSent(null);
+        ImageHosting.forgetAssets();
+    }
+
     @Test
     public void retriesDroppedConnectionsAndSomeHttpErrorsOnly() {
         assertTrue(ImageHosting.isRetryableHttp(500, ""));
@@ -238,6 +266,7 @@ public class ImageHostingTest {
                 "content://media/9", null, "video/mp4", "https://reddit-uploaded-media.s3.amazonaws.com/p1", now);
         v.submitted = true;
         v.gif = true;
+        v.wsUrl = "wss://k8s-lb.wss.redditmedia.com/abc?m=xyz";
         java.util.List<ImageHosting.Asset> back = ImageHosting.assetsFromJson(
                 ImageHosting.assetsToJson(java.util.Collections.singletonList(v)), null);
         assertEquals(1, back.size());
@@ -250,6 +279,12 @@ public class ImageHostingTest {
         assertEquals(now, r.uploadedAtMs);
         assertTrue(r.submitted);
         assertTrue(r.gif);
+        assertEquals("wss://k8s-lb.wss.redditmedia.com/abc?m=xyz", r.wsUrl);
+        // an old record has no "ws"
+        v.wsUrl = null;
+        assertNull(ImageHosting.assetsFromJson(
+                ImageHosting.assetsToJson(java.util.Collections.singletonList(v)), null).get(0).wsUrl);
+        assertNull(ImageHosting.assetsFromJson("[{\"id\":\"x\",\"url\":\"u\"}]", null).get(0).wsUrl);
         assertEquals(0, ImageHosting.assetsFromJson("not json", null).size());
         assertEquals(0, ImageHosting.assetsFromJson("[{\"id\":\"x\"}, 5]", null).size());
     }
@@ -354,5 +389,18 @@ public class ImageHostingTest {
         JSONObject data = reply.getJSONObject("json").getJSONObject("data");
         assertEquals("t3_2", data.getString("name"));
         assertEquals(0, reply.getJSONObject("json").getJSONArray("errors").length());
+    }
+
+    @Test
+    public void theLeaseAndTheSubmitReplyCarryTheWebsocketUrl() throws Exception {
+        String lease = "{\"args\":{\"action\":\"//a.s3.amazonaws.com\",\"fields\":[{\"name\":\"k\",\"value\":\"v\"}]},"
+                + "\"asset\":{\"asset_id\":\"id1\",\"websocket_url\":\"wss://ws.example/id1?m=t\"}}";
+        assertEquals("wss://ws.example/id1?m=t", ImageHosting.parseLease(lease).ws);
+        assertNull(ImageHosting.parseLease(lease.replace("\"websocket_url\"", "\"x\"")).ws);
+        String reply = "{\"json\":{\"errors\":[],\"data\":{\"user_submitted_page\":\"/user/u/submitted\","
+                + "\"websocket_url\":\"wss://ws.example:443/id1?m=t\"}}}";
+        assertEquals("wss://ws.example:443/id1?m=t", ImageHosting.replyWebsocketUrl(reply));
+        assertNull(ImageHosting.replyWebsocketUrl("{\"json\":{\"errors\":[]}}"));
+        assertNull(ImageHosting.replyWebsocketUrl("nope"));
     }
 }

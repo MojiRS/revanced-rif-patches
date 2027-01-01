@@ -408,10 +408,111 @@ public class CommentMediaTest {
     }
 
     @Test
+    public void ownLookupSkippedForTextThatCantHoldMedia() {
+        // No media reference in the body: no lookup, whatever is stored.
+        assertFalse(CommentMedia.needsOwnLookup("just words and a https://example.com link", null));
+        assertFalse(CommentMedia.needsOwnLookup("", null));
+        assertFalse(CommentMedia.needsOwnLookup("plain", new CommentMedia.Own("abc123", false, "image/png")));
+        // Body unknown: look up as before.
+        assertTrue(CommentMedia.needsOwnLookup(null, null));
+        assertTrue(CommentMedia.needsOwnLookup(null, new CommentMedia.Own("abc123", false, "image/png")));
+        // A candidate: look up...
+        String body = "look\n\n![img](abc123)";
+        assertTrue(CommentMedia.needsOwnLookup(body, null));
+        assertTrue(CommentMedia.needsOwnLookup("https://preview.redd.it/abc123.png?width=1", null));
+        // ...unless the stored answer is a real media this body still references (rotation).
+        assertFalse(CommentMedia.needsOwnLookup(body, new CommentMedia.Own("abc123", false, "image/png")));
+        // A stored answer that no longer fits the body, or "none" for a body with a candidate, is looked up again.
+        assertTrue(CommentMedia.needsOwnLookup(body, new CommentMedia.Own("zzz999", false, "image/png")));
+        assertTrue(CommentMedia.needsOwnLookup(body, CommentMedia.NO_MEDIA));
+    }
+
+    @Test
     public void editPlans() {
         assertEquals(CommentMedia.EditPlan.UNCHANGED, CommentMedia.editPlan(false, false));
         assertEquals(CommentMedia.EditPlan.KEEP, CommentMedia.editPlan(true, false));
         assertEquals(CommentMedia.EditPlan.NEW, CommentMedia.editPlan(false, true));
         assertEquals(CommentMedia.EditPlan.CONFLICT, CommentMedia.editPlan(true, true));
+    }
+
+    // ---- rules from rif's own about.json (aboutStream) -------------------------------------
+
+    private static String about(String name, String typesJson) {
+        return "{\"kind\":\"t5\",\"data\":{\"display_name\":\"" + name + "\",\"subscribers\":5,"
+                + "\"comment_contribution_settings\":{\"allowed_media_types\":" + typesJson + "}}}";
+    }
+
+    private static byte[] drain(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[1000];
+        int n;
+        while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+        return out.toByteArray();
+    }
+
+    @Test
+    public void aboutStreamPassesTheBytesThroughAndNotesTheRules() throws Exception {
+        byte[] body = about("AboutTestOne", "[\"static\"]").getBytes("UTF-8");
+        assertTrue(CommentMedia.needsRules("AboutTestOne"));
+        assertNull(CommentMedia.rulesFor("AboutTestOne"));
+        assertArrayEquals(body, drain(CommentMedia.aboutStream(new java.io.ByteArrayInputStream(body))));
+        assertFalse(CommentMedia.needsRules("AboutTestOne"));
+        assertFalse(CommentMedia.needsRules("abouttestone"));
+        assertEquals(Arrays.asList("static"), CommentMedia.rulesFor("ABOUTTESTONE"));
+        // A newer answer replaces the older one.
+        CommentMedia.aboutStream(new java.io.ByteArrayInputStream(about("AboutTestOne", "[\"static\",\"animated\"]").getBytes("UTF-8")));
+        assertEquals(Arrays.asList("static", "animated"), CommentMedia.rulesFor("AboutTestOne"));
+    }
+
+    @Test
+    public void aboutStreamNoImagesSubAllowsNothing() throws Exception {
+        CommentMedia.aboutStream(new java.io.ByteArrayInputStream(about("AboutTestNone", "[]").getBytes("UTF-8")));
+        assertFalse(CommentMedia.allowsAny(CommentMedia.rulesFor("AboutTestNone")));
+        // A reply without the setting is a known "unknown": allowed, and not asked for again.
+        CommentMedia.aboutStream(new java.io.ByteArrayInputStream("{\"data\":{\"display_name\":\"AboutTestNoSetting\"}}".getBytes("UTF-8")));
+        assertNull(CommentMedia.rulesFor("AboutTestNoSetting"));
+        assertFalse(CommentMedia.needsRules("AboutTestNoSetting"));
+    }
+
+    @Test
+    public void aboutStreamIgnoresProfilesAndGarbage() throws Exception {
+        CommentMedia.aboutStream(new java.io.ByteArrayInputStream(about("u_someone", "[]").getBytes("UTF-8")));
+        assertNull(CommentMedia.rulesFor("u_someone"));
+        assertFalse(CommentMedia.needsRules("u_someone"));
+        byte[] junk = "not json at all".getBytes("UTF-8");
+        assertArrayEquals(junk, drain(CommentMedia.aboutStream(new java.io.ByteArrayInputStream(junk))));
+        byte[] odd = about("bad/name", "[]").getBytes("UTF-8");
+        assertArrayEquals(odd, drain(CommentMedia.aboutStream(new java.io.ByteArrayInputStream(odd))));
+        assertNull(CommentMedia.aboutStream(null));
+        assertFalse(CommentMedia.needsRules(null));
+        assertFalse(CommentMedia.needsRules(""));
+    }
+
+    @Test
+    public void aboutStreamOverTheCapIsPassedThroughUnread() throws Exception {
+        StringBuilder sb = new StringBuilder(about("AboutTestBig", "[]"));
+        sb.setLength(sb.length() - 2);
+        sb.append(",\"pad\":\"");
+        for (int i = 0; i < 2 * 1024 * 1024 + 10; i++) sb.append('x');
+        sb.append("\"}}");
+        byte[] big = sb.toString().getBytes("UTF-8");
+        assertArrayEquals(big, drain(CommentMedia.aboutStream(new java.io.ByteArrayInputStream(big))));
+        assertTrue(CommentMedia.needsRules("AboutTestBig"));
+    }
+
+    @Test
+    public void aboutStreamKeepsRifsOwnReadErrors() {
+        java.io.InputStream broken = new java.io.InputStream() {
+            @Override
+            public int read() throws java.io.IOException {
+                throw new java.io.IOException("network");
+            }
+        };
+        try {
+            drain(CommentMedia.aboutStream(broken));
+            org.junit.Assert.fail();
+        } catch (java.io.IOException e) {
+            assertEquals("network", e.getMessage());
+        }
     }
 }

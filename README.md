@@ -11,12 +11,12 @@ The Morphe port of these patches can be found [here](https://github.com/MojiRS/m
 | Patch                             | Description                                                                                                                                    |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Disable ads**                   | Removes all ads. *Not needed for rif golden platinum.*                                                                                         |
-| **Inline comment images**         | Shows images, GIFs, videos and tables in comments and text posts inline.                                                                       |
+| **Inline comment images**         | Shows images, GIFs, videos, tables, and polls in comments and text posts inline.                                                               |
 | **Fix comment video links**       | Makes videos posted in comments play in rif's video player instead of failing to load.                                                         |
 | **Fix imgur albums**              | Fixes imgur albums crashing or failing to load.                                                                                                |
 | **Fix YouTube videos**            | Fixes the built-in YouTube player.                                                                                                             |
 | **YouTube player controls**       | Double-tap to seek, hold for 2x speed, and speed and captions controls in the YouTube player.                                                  |
-| **Fix share links**               | Opens Reddit share links (reddit.com/r/…/s/…) directly in rif instead of bouncing through the browser, and fixes reddit.com/media image links. |
+| **Fix share links**               | Opens Reddit share links (reddit.com/r/…/s/…) directly in rif instead of bouncing through the browser, and fixes reddit.com/media image links and poll links. |
 | **Repair broken gallery images**  | Shows the images of galleries that fail to load because Reddit marks some of their images as failed.                                           |
 | **Keep reply box above keyboard** | Keeps the reply box unobscured above the keyboard.                                                                                             |
 | **Fix broken markdown links**     | Repairs markdown links Reddit renders wrongly, like `[name](u/name)` and links with parentheses, and hides stray placeholder characters.                                        |
@@ -27,6 +27,10 @@ The Morphe port of these patches can be found [here](https://github.com/MojiRS/m
 | **Explain Reddit blocks**         | Shows "Reddit is temporarily blocking requests" instead of "Error: forbidden" when Reddit blocks a feed.                                       |
 | **Fix random subreddit**          | Makes r/random and r/randnsfw open random subreddits again, sourced from redditrand.com.                                                       |
 | **Explain processing videos**     | Says when a Reddit video is still processing instead of showing an error.                                                                      |
+| **Subreddit description fallback** | Shows the new Reddit description and rules in a subreddit's info when it has no old Reddit sidebar.                                           |
+| **Video download date**            | Saved videos get the download time as their date in gallery apps.                                                                             |
+| **Reduce API calls**               | Various optimizations to reduce the number of Reddit API requests, with minimal impact on functionality.                                      |
+| **Fix login**                      | Fixes logins failing with "You've been blocked by network security".                                                                           |
 
 For details on how each patch works and its settings, see [PATCHES.md](PATCHES.md).
 
