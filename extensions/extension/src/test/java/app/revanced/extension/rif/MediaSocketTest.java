@@ -156,6 +156,19 @@ public class MediaSocketTest {
     }
 
     @Test
+    public void pingsDoNotOutliveTheTimeLimit() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        MediaSocket.Reader late = new MediaSocket.Reader(new ByteArrayInputStream(frame(0x89, "ping!".getBytes(UTF8))),
+                out, System.currentTimeMillis() - 1);
+        try {
+            late.next();
+            fail("past the limit");
+        } catch (IOException expected) {
+            assertEquals(0, out.size());
+        }
+    }
+
+    @Test
     public void aCloseFrameOrTheEndOfTheStreamEndsReading() throws IOException {
         assertNull(reader(frame(0x88, bytes(0x03, 0xe8)), new ByteArrayOutputStream()).next());
         assertNull(reader(new byte[0], new ByteArrayOutputStream()).next());

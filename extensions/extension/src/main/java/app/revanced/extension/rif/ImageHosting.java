@@ -1309,7 +1309,7 @@ public final class ImageHosting {
                             ? findPost(r.body, asset.id, asset.title, asset.submittedAtMs / 1000 - CLOCK_SLACK_S)
                             : findPost(r.body, asset.id);
                     if (post != null) {
-                        Log.w(TAG, "post found by poll after " + (System.currentTimeMillis() - start) + " ms");
+                        Log.d(TAG, "post found by poll after " + (System.currentTimeMillis() - start) + " ms");
                         return post;
                     }
                 } else {
@@ -1334,7 +1334,7 @@ public final class ImageHosting {
     private static String[] fromSocket(String answer, long start) {
         if (answer == null || MediaSocket.FAILED.equals(answer)) return null;
         String[] post = MediaSocket.redirectPost(answer);
-        if (post != null) Log.w(TAG, "post found by socket after " + (System.currentTimeMillis() - start) + " ms");
+        if (post != null) Log.d(TAG, "post found by socket after " + (System.currentTimeMillis() - start) + " ms");
         return post;
     }
 

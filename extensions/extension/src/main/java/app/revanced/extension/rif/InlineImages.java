@@ -1746,7 +1746,10 @@ public final class InlineImages {
             try {
                 if (!(widget instanceof TextView)) return;
                 TextView tv = (TextView) widget;
-                if (bare && image instanceof FitImageSpan && !MediaToggle.showsOnTap(tv, (FitImageSpan) image)) {
+                // Also where attach() never ran (inbox, profile comment cards): no touch is recorded
+                // there, so neither the buttons nor the position check below can work.
+                if (bare && image instanceof FitImageSpan
+                        && (lastTouch(tv) == null || !MediaToggle.showsOnTap(tv, (FitImageSpan) image))) {
                     MediaToggle.otherMediaTapped(image);
                     link.onClick(tv);
                     return;

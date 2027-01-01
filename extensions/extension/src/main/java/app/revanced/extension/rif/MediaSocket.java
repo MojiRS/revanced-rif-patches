@@ -120,16 +120,24 @@ final class MediaSocket {
     static final class Reader {
         private final InputStream in;
         private final OutputStream out;
+        private final long deadlineMs;
 
         Reader(InputStream in, OutputStream out) {
+            this(in, out, Long.MAX_VALUE);
+        }
+
+        /** Gives up at the first frame after {@code deadlineMs} (wall clock), so pings can't keep it reading. */
+        Reader(InputStream in, OutputStream out, long deadlineMs) {
             this.in = in;
             this.out = out;
+            this.deadlineMs = deadlineMs;
         }
 
         /** The next text message, or null once the server closed. */
         String next() throws IOException {
             ByteArrayOutputStream message = null;
             while (true) {
+                if (System.currentTimeMillis() >= deadlineMs) throw new IOException("time limit");
                 int b0 = in.read();
                 if (b0 < 0) return null;
                 int b1 = in.read();
@@ -242,7 +250,7 @@ final class MediaSocket {
     private boolean done;
     private boolean closed;
     private Socket socket;
-    private OutputStream out;
+    private volatile OutputStream out;
     private final long openedMs = System.currentTimeMillis();
 
     private MediaSocket(String url, long capMs) {
@@ -370,8 +378,8 @@ final class MediaSocket {
                 return;
             }
             out = o;
-            Log.w(TAG, "websocket: connected in " + (System.currentTimeMillis() - t0) + " ms");
-            Reader reader = new Reader(in, new SyncOut(o));
+            Log.d(TAG, "websocket: connected in " + (System.currentTimeMillis() - t0) + " ms");
+            Reader reader = new Reader(in, new SyncOut(o), deadlineMs);
             while (true) {
                 long left = deadlineMs - System.currentTimeMillis();
                 if (left <= 0) {
@@ -385,7 +393,7 @@ final class MediaSocket {
                     return;
                 }
                 String answer = parseMessage(text);
-                Log.w(TAG, "websocket: message after " + (System.currentTimeMillis() - openedMs) + " ms: "
+                Log.d(TAG, "websocket: message after " + (System.currentTimeMillis() - openedMs) + " ms: "
                         + (answer == null ? "(ignored)" : FAILED.equals(answer) ? "failed" : "redirect"));
                 if (answer != null) {
                     synchronized (lock) {

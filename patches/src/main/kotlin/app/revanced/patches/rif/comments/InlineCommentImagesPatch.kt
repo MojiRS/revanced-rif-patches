@@ -147,7 +147,7 @@ val inlineImagesSettingsResourcePatch = resourcePatch(
                     "INLINE_TABLES_SCROLL",
                     "Scroll wide tables",
                     dependency = "INLINE_TABLES",
-                    summary = "When off, wide tables shrink to fit",
+                    summary = "When off, wide tables shrink to fit.",
                 ),
             )
             // Enabled while images, videos or tables is on (RevancedSettingsFragment).

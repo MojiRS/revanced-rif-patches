@@ -205,11 +205,14 @@ public final class SelfPostMedia {
     /**
      * What an edit's reply says: null for success, else the failure. Worth another try (the same
      * edit sent twice changes nothing more): HTTP 408, 429 and 500-504, and a RATELIMIT reply.
+     * So is a 403 that is Reddit's short-lived "Blocked" page (seen on quick repeated uploads).
      * Everything else (other 4xx, other Reddit errors) is final.
      */
     static Failure classify(int code, String body) {
         if (code != 200) {
-            boolean again = code == 408 || code == 429 || (code >= 500 && code <= 504);
+            boolean again = code == 408 || code == 429 || (code >= 500 && code <= 504)
+                    || (code == 403 && body != null
+                            && RedditBlocks.isBlockPage(body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             return new Failure("HTTP " + code, again, 0);
         }
         String error = CommentMedia.firstError(body);

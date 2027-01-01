@@ -161,6 +161,9 @@ public class SelfPostMediaTest {
         for (int code : new int[] {400, 401, 403, 404, 410, 413, 505}) {
             assertFalse("HTTP " + code, SelfPostMedia.classify(code, "").transientFailure);
         }
+        // Reddit's "Blocked" page passes after a moment; a 403 in JSON is a real refusal.
+        assertTrue(SelfPostMedia.classify(403, "<html><head><title>Blocked</title></head></html>").transientFailure);
+        assertFalse(SelfPostMedia.classify(403, "{\"message\": \"Forbidden\", \"error\": 403}").transientFailure);
         for (String code : new String[] {"NOT_AUTHOR", "TOO_LONG", "NO_TEXT", "INVALID_MEDIA_ASSETS", "SUBMIT_VALIDATION_BODY", "WHATEVER"}) {
             SelfPostMedia.Failure f = SelfPostMedia.classify(200, "{\"json\":{\"errors\":[[\"" + code + "\",\"x\",\"text\"]]}}");
             assertFalse(code, f.transientFailure);

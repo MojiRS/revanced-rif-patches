@@ -240,7 +240,8 @@ public final class SubredditDescription {
                                     CONNECT_MS, READ_MS);
                             String result = null;
                             if (r.code == 200) {
-                                result = r.body;
+                                // An empty body is a reply that broke off while it was read: not an answer.
+                                if (!r.body.isEmpty()) result = r.body;
                             } else {
                                 Log.w(TAG, "rules: HTTP " + r.code);
                                 if (cacheableAnswer(r.code)) result = "";
