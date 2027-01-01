@@ -42,7 +42,7 @@ internal val sidebarParserFingerprint = fingerprint {
 @Suppress("unused")
 val subredditDescriptionFallbackPatch = bytecodePatch(
     name = "Subreddit description fallback",
-    description = "Shows the new Reddit description and rules in a subreddit's info when it has no Old Reddit sidebar.",
+    description = "Shows the new Reddit description and rules in a subreddit's info when it has no old Reddit sidebar.",
 ) {
     compatibleWith(*RIF_COMPATIBILITY)
     extendWith("extensions/extension.rve")

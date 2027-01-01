@@ -35,7 +35,7 @@ Shows images, GIFs, videos, tables, and polls in comments and text posts inline.
 - The browser opens the post at `reddit.com/R/<subreddit>/comments/<id>/`: Reddit's own `/poll/` link redirects to a post address rif claims, and browsers such as Firefox hand that back to rif. This relies on Reddit serving the capitalised `/R/` address (checked November 2026).
 - The "View Poll" link is hidden while the poll shows (setting *Hide poll links*). Off: it reads "View Poll in Browser" and opens the poll in the browser too. If the poll can't be loaded, the link stays.
 - The poll comes with the post rif loads anyway, so opening one makes no extra request; returning from the browser makes one small request. With Fix share links, a poll link anywhere else (in a comment, another post) opens the poll's post.
-- Always on, no setting.
+- Polls are always shown.
 
 **Tables**
 
